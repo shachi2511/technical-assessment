@@ -14,11 +14,12 @@ has the full record of each one. "A3" means Assessment A, Finding 3.
 > was priced at its condition's height, and save, copy and the reports each lost or
 > misread the wall's own height. Separately, recalibration and imported scales gave wrong
 > areas (up to 4x). Ten findings are fixed, each with a test. The suite went from 98 to 143
-> tests, all passing. Five smaller items are left (see Unresolved).
+> tests, all passing. Six smaller items are left (see Unresolved).
 >
 > Assessment B (cad): the preview session stacked transformations, committed a different
 > result from the one shown, and undo went back to the preview. Arrays also kept stale
-> copies in several cases. Fourteen findings are fixed or documented, each with a test.
+> copies in several cases. Thirteen findings are fixed, each with a test. One (B13) is
+> documented only, with no test of its own.
 > The suite went from 75 to 140 tests, all passing. Scaling an array's spacing (B14) is
 > left for a product decision (see Unresolved).
 
@@ -255,7 +256,7 @@ Grouped by intent. Findings name the files.
 - **Zero is a value** (A6, A9, B6, B15): `pricing.js`, `api.js`, `draftlink.py`, `array.py`.
 - **Re-price from geometry, one formula** (A3, A4, A5): `recalibrate.js`, `scale.js`.
 - **Preview session** (B1-B5): `preview.py`, plus one read-only attribute in `FreeCAD.py`.
-- **Array derived state** (B7, B8, B9, B11): `array.py`.
+- **Array derived state** (B7, B8, B9, B10, B11): `array.py`.
 - **Selection** (B12, B13): `utils.py`, `scale.py`.
 
 Changed without being asked:
@@ -281,10 +282,10 @@ printed before any change ("Ran 75 tests" for cad).
 
 - **Supplied tests:** they still all pass. They missed what the bugs depended on. No test passed the old scale to recalibration, so the faulty shortcut never ran (A3). Circular arrays were tested only with the base at the origin (B10). The preview's commit tests checked only that the session ended and what it selected, not the placements. Its cancel tests checked that objects went back, not their arrays.
 - **Tests I added:** each finding's entry names its tests. Each was written from the spec and run before the fix. Guards that passed before and after are labelled as guards in the worklog.
-- **Mutation checks:** the B4 cancel tests passed on arrival, because B3 had already fixed the cause. To show they can fail, the old cancel was put back in a throwaway runner: 2 of 5 failed. The B13 copied-array test fails when the pre-B9 code is put back.
-- **Manual experiments:** throwaway scripts confirmed A3, A4, A5 and the B list before any change (2026-12-05). They were not kept. The A3 speed cost was timed: 20,000 shapes x 50 corners re-prices in 35.8 ms on this machine.
+- **Mutation checks:** the B4 cancel tests passed on arrival, because B3 had already fixed the cause. To show they can fail, the old cancel was put back in a throwaway runner: 2 of 5 failed. The copied-array test added in the B13 commit (it pins a B9 side effect) fails when the pre-B9 code is put back.
+- **Manual experiments:** throwaway scripts confirmed A3, A4 and A5, and most of the B list before any change (2026-12-05; B9 and B13 were found by reading only). They were not kept. The A3 speed cost was timed: 20,000 shapes x 50 corners re-prices in 35.8 ms on this machine.
 - **A test spec corrected by evidence (B10):** your first spec for the circular tests said every ring-k copy sits exactly k x `RadialDistance` from the axis, wherever the base is. A scratch check of the world rule showed upstream does not do that. With the base at (100,0,0) and radius 50, ring 2 sits at 0, not 100. The spec was corrected before any test was written. The tests now measure each ring against the base moved by k x radius.
-- **Independent calculations:** expected numbers come from geometry worked by hand, not from the code: 20 x 10 ft at double scale = 800 SF; 10 m x 5 m = 50 m2 = 538.20 SF. The B10 decision and B9/B11 fixes were checked against upstream FreeCAD's source (`main` branch, fetched 2026-12-05, no commit pinned).
+- **Independent calculations:** expected numbers come from geometry worked by hand, not from the code: 20 x 10 ft at double scale = 800 SF; 10 m x 5 m = 50 m2 = 538.20 SF. The B10 rule and `HasPendingTransaction` were checked against upstream FreeCAD's source (`main` branch, fetched 2026-12-05, no commit pinned). The B9 and B11 fixes follow upstream's code as the worklog describes it; no separate source check is recorded for them.
 
 
 
@@ -381,10 +382,10 @@ Decided where the spec was silent. Who decided is in brackets.
 >   - A failing test was written from the spec and seen to fail before each fix. Then the
 >     full suite was run.
 >   - Mutation check: the B4 cancel tests passed on arrival, so the old cancel was put
->     back to show 2 of 5 fail. The same check was done for the B13 copied-array test.
->   - Upstream source check: the B9 and B11 fixes, the B10 rule and
->     `HasPendingTransaction` were compared with FreeCAD's `main` branch source
->     (fetched 2026-12-05).
+>     back to show 2 of 5 fail. The same check was done for the copied-array test added
+>     with B13.
+>   - Upstream source check: the B10 rule and `HasPendingTransaction` were compared with
+>     FreeCAD's `main` branch source (fetched 2026-12-05).
 >   - Expected numbers were worked out by hand from the geometry, not read from the code.
 
 
