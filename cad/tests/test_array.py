@@ -109,6 +109,36 @@ class TestPolarArray(unittest.TestCase):
                              center=App.Vector(50, 0, 0), doc=self.doc)
         self.assertTrue(a.PlacementList[1].Base.isEqual(App.Vector(0, 0, 0), 1e-6))
 
+    # A polar array of one copy is the base alone, whatever angle it covers:
+    # there is no second element to space the angle between.
+
+    def test_one_copy_over_part_of_a_turn_is_the_base_alone(self):
+        a = make_polar_array(self.rect, number=1, angle=180, doc=self.doc)
+        self.assertEqual(a.Count, 1)
+        self.assertTrue(a.PlacementList[0].isSame(self.rect.Placement, 0))
+        self.assertEqual(len(a.Shape.Children), 1)
+
+    def test_editing_three_copies_down_to_one_leaves_the_base_alone(self):
+        a = make_polar_array(self.rect, number=3, angle=180, doc=self.doc)
+        self.assertEqual(a.Count, 3)
+        a.NumberPolar = 1
+        self.doc.recompute()
+        self.assertEqual(a.Count, 1)
+        self.assertTrue(a.PlacementList[0].isSame(self.rect.Placement, 0))
+
+    def test_one_copy_over_a_full_turn_is_the_base_alone(self):
+        a = make_polar_array(self.rect, number=1, angle=360, doc=self.doc)
+        self.assertEqual(a.Count, 1)
+        self.assertTrue(a.PlacementList[0].isSame(self.rect.Placement, 0))
+
+    def test_moving_a_one_copy_partial_array_does_not_raise(self):
+        a = make_polar_array(self.rect, number=1, angle=180, doc=self.doc)
+        a.Placement = App.Placement(App.Vector(0, 0, 7), App.Rotation())
+        self.doc.recompute()
+        self.assertEqual(a.Count, 1)
+        sh = a.Shape
+        self.assertEqual(round(sh.Placement.multVec(sh.Children[0].Points[0]).z, 9), 7.0)
+
     def test_polar_placements_is_pure(self):
         pls = polar_placements(App.Placement(App.Vector(10, 0, 0), App.Rotation()),
                                App.Vector(0, 0, 0), 360, 4,

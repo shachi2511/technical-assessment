@@ -319,6 +319,11 @@ def polar_placements(base_placement, center, angle, number, axis, axisvector):
 
     placements = [base_placement.copy()]
 
+    if number == 1:
+        # One copy is the base alone, whatever the angle: there is no second
+        # element to space it to (upstream returns here for number <= 1).
+        return placements
+
     if angle == 360:
         fraction = float(angle) / number
     else:

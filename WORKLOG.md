@@ -173,7 +173,7 @@ Ordered as the human set it: first the owed preview feature, then the array's de
     - With the base at the origin and not turned, the result is correct. That is the only case the tests use.
     - `circ_placements` turns each copy in its own frame. It converts the centre to that frame using only the ring offset: it leaves out the base's position, and the axis is not converted. Confirmed.
     - Rule for the "should" numbers, now justified (see Decisions): the base is shifted by the ring radius, then turned about the world centre and axis. That is what upstream FreeCAD does.
-11. **A polar array of one copy over less than 360° crashes.** `NumberPolar` 1 with an angle of 180 raises "float division by zero" when the array is created. It also raises when an existing array is changed from 3 to 1. It should give `Count` 1, the base alone. The step angle is `angle / (number - 1)`. Upstream FreeCAD returns early when the number is 1 or less. Confirmed.
+11. **A polar array of one copy over less than 360° crashes.** `NumberPolar` 1 with an angle of 180 raises "float division by zero" when the array is created. It also raises when an existing array is changed from 3 to 1. It should give `Count` 1, the base alone. The step angle is `angle / (number - 1)`. Upstream FreeCAD returns early when the number is 1 or less. Confirmed. **Fixed** (see Finding 11 below).
 12. **Moving an array together with its base moves the array twice.** `move([array, base], 10 in X)` first shows the copies moved by 10. Finding 7 hides the double move: the rebuild is skipped. At the next full rebuild (any parameter change), the copies jump to a move of 20: (20,0,0) and (70,0,0). They should be at (10,0,0) and (60,0,0). Confirmed. Since the Findings 7+8 fix, the double move shows at once: (20,0,0) and (70,0,0) right after the move.
     - Decided: drop the base when its array is also selected (see Decisions). **Fixed** (see Finding 12 below).
 13. **Selection filtering does not do what its description says; two helpers are unused.** `filter_objects` in `utils.py` only removes duplicates. It ignores its `copy` argument and does not drop array copies or bases as its description says. `is_modification_allowed` and `dependents_of` are defined but nothing calls them. Needs confirming: what should be filtered is tied to Finding 12's decision.
@@ -444,6 +444,24 @@ Ordered as the human set it: first the owed preview feature, then the array's de
 - **Regressions checked:** Full suite: 130 of 130 pass. The demo scene's counts are unchanged (12, 6, 22).
   - **Side effect, confirmed by throwaway script, no permanent test:** copying an object calls the same method through `attach`. Before the fix, a copied array's handler shared its original's list of recorded changes, the same list object (22 entries in the script). A change recorded on one appeared on the other. Now the copy starts with an empty list of its own.
 - **Shares a cause with:** Finding 8 (recorded changes outliving the state they describe).
+- **Commit:** b20596b
+
+### Finding 11: A polar array of one copy over less than a full turn crashed
+- **Behaviour:** A polar array (copies around a centre) with 1 copy over 180° failed with "float division by zero" when it was created. It failed the same way when an existing 3-copy array was changed to 1. It should show the base alone, `Count` 1. One copy over a full 360° already worked.
+- **How found:** Throwaway script (see the findings list); upstream FreeCAD returns early for 1 or fewer.
+- **How confirmed:** `tests/test_array.py`, class `TestPolarArray`.
+  - Before the fix, 3 tests raised "float division by zero": "one copy over part of a turn is the base alone", "editing three copies down to one leaves the base alone", and "moving a one-copy partial array does not raise". The last one raised while creating the array, so before the fix it never reached the move.
+  - After the fix all pass.
+- **Root cause:** Over less than a full turn, copies are spaced at angle / (number − 1), so the first and last copies sit at the two ends. The code assumed there are always at least two copies to space. With one copy the divisor is 0.
+- **Fix:** `array.py`, `polar_placements`: one copy returns the base alone, right after the 0-or-below rule (Findings 6 and 15) and before any spacing is worked out. Upstream returns at the same point for 1 or fewer. Here 0 and below are already handled just above, with their own decided answer (no copies).
+- **Alternatives considered:** Guard only the division (for example, treat a 0 divisor as a 0 step). Rejected: it would still run the loop machinery for a case with nothing to space, and it hides the reason.
+- **Tests added:** `TestPolarArray`:
+  - "one copy over part of a turn is the base alone": `Count` 1, the placement exactly the base's, one copy shown.
+  - "editing three copies down to one leaves the base alone".
+  - "one copy over a full turn is the base alone": passed before and after; a guard.
+  - "moving a one-copy partial array does not raise": the copy shows at the new height, z = 7. This covers the placement-only shortcut from Finding 7, which now works out the placements first.
+- **Regressions checked:** Full suite: 134 of 134 pass.
+- **Shares a cause with:** none.
 - **Commit:** (human fills in)
 
 ## Decisions
