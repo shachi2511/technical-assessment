@@ -62,3 +62,52 @@ test("every standard scale is a positive number", () => {
     assert.ok(s.feet_per_px > 0, `${s.label} is not positive`);
   }
 });
+
+// ---------------------------------------------------------------------------
+// Finding 4. The three doors a scale comes in by must agree: a sheet plotted
+// at 1:R is the same sheet whether the estimator picked "1:R", the importer
+// read "1:R" out of the file, or the estimator calibrated a known length.
+// ---------------------------------------------------------------------------
+
+import { scaleFromRatio } from "../src/scale.js";
+import { Session } from "../src/api.js";
+
+for (const r of [20, 50, 100, 200]) {
+  test(`an imported 1:${r} is the same scale as picking "1:${r}" and reads back as "1:${r}"`, () => {
+    const imported = scaleFromRatio(r);
+    assert.equal(imported.feet_per_px, scaleFromLabel(`1:${r}`).feet_per_px);
+    assert.equal(describeScale(imported.feet_per_px), `1:${r}`);
+    assert.equal(imported.label, `1:${r}`);
+  });
+}
+
+test("the same room measures the same area whichever door set a 1:50 scale", () => {
+  // a 1:50 plan: one paper inch (144 px at the render baseline) is 50 real
+  // inches, so a 10 m x 5 m room is drawn 1417.32 px x 708.66 px
+  const pxPerM = 144 / (50 * 0.0254 / 1);
+  const dims = { w: 5000, h: 5000 };
+  const room = [[0, 0], [10, 0], [10, 5], [0, 5]].map(([x, y]) => [x * pxPerM / dims.w, y * pxPerM / dims.h]);
+
+  const areaVia = (how) => {
+    const s = new Session({
+      sheets: [{ sheet_id: "S1", dims, feet_per_px: null }],
+      conditions: [{ id: "c", finish_tag: "LVT-1" }],
+      shapes: [],
+    });
+    const { id } = s.commit_measurement({
+      sheet_id: "S1", condition_id: "c", measure_role: "floor_area", verts_norm: room,
+    });
+    s.set_sheet_scale({ sheet_id: "S1", ...how });
+    return s.shape(id).computed.area_sf;
+  };
+
+  const viaLabel = areaVia({ label: "1:50" });
+  const viaRatio = areaVia({ ratio: 50 });
+  // calibrate on the room's 10 m side: 32.8084 ft over 1417.32 px
+  const viaCalibration = areaVia({ calibrate: { feet: 10 / 0.3048, pixels: 10 * pxPerM } });
+
+  // 10 m x 5 m = 50 m2 = 538.20 SF
+  assert.equal(viaLabel, 538.2);
+  assert.equal(viaRatio, viaLabel, "imported ratio vs picked label");
+  assert.equal(viaCalibration, viaLabel, "calibration vs picked label");
+});

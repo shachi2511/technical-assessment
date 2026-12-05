@@ -12,7 +12,7 @@ Ordered by how much damage each does to quantities someone orders from. Status i
 2. **Save and reload loses where a wall's height came from.** `height_source` is missing from the list of shape fields that are saved (`SHAPE_KEYS` in `document.js`). **Fixed** (see Finding 2 below).
 3. **Recalibrating through the agent gets floor areas wrong.** The quick path in `repriceSheet` (`recalibrate.js`) multiplies area by the scale ratio when it should multiply by the ratio squared. The agent's `set_sheet_scale` always takes this path once a sheet has a scale. The same path also scales a run's vertical legs (the fixed rise and drop a run can carry), which do not change with scale. Confirmed. **Fixed** (see Finding 3 below).
    - **How confirmed:** throwaway script, sheet recalibrated from 0.1 to 0.2 ft/px. Floor 20 x 10 ft: before 200 SF, got 400 SF, should be 800 SF. Run of 40 LF plan + 10 ft legs: before 50 LF, got 100 LF, should be 90 LF; `plan_lf` got 40, should be 80. The script was throwaway; this finding gets a permanent test when it is fixed.
-4. **A scale read from an imported file's "1:R" header is twice the real scale.** `scaleFromRatio` in `scale.js` divides by points per inch where it should divide by pixels per inch. Areas come out 4x. Confirmed.
+4. **A scale read from an imported file's "1:R" header is twice the real scale.** `scaleFromRatio` in `scale.js` divides by points per inch where it should divide by pixels per inch. Areas come out 4x. Confirmed. **Fixed** (see Finding 4 below).
    - **How confirmed:** throwaway script. `scaleFromRatio(50)` got 0.05787 ft/px; should be 0.02894 ft/px (the "1:50" list entry); ratio exactly 2. Read back as "1:100". A 100 x 100 px room got 33.49 SF, should be 8.37 SF. The script was throwaway; this finding gets a permanent test when it is fixed.
 5. **Deleting a cut-out after a recalibration puts back the old-scale area.** A cut-out is a deduct merged into its parent floor area. It keeps a frozen copy of the parent's pre-cut numbers, and `repriceSheet` copies that snapshot without repricing it. Confirmed.
    - **How confirmed:** throwaway script, full re-measure path (so Finding 3 is not involved). Parent before the cut at 0.1 ft/px: 400 SF. Recalibrated to 0.2 ft/px, then the cut-out deleted: got 400 SF, should be 1600 SF. The script was throwaway; this finding gets a permanent test when it is fixed.
@@ -120,6 +120,18 @@ Ordered by how much damage each does to quantities someone orders from. Status i
 - **Shares a cause with:** Finding 5 (recalibration not re-pricing everything it holds).
 - **Commit:** (human fills in)
 
+### Finding 4: A scale imported from a file's "1:R" header was twice the real scale
+- **Behaviour:** A 10 m x 5 m room on a 1:50 plan measured 538.20 SF (50 m2) when the estimator picked "1:50" from the list, and 2152.78 SF when the scale came from the file's "1:50" header: 4x the area, 2x every length. The imported scale also read back as "1:100".
+- **How found:** Reading code (`scaleFromRatio` in `scale.js`); confirmed earlier by a throwaway script (see the findings list).
+- **How confirmed:** `test/scale.test.js`. Before the fix, all 5 new tests failed: imported 1:20, 1:50, 1:100 and 1:200 were each exactly twice the listed scale (1:50: 0.05787 vs 0.02894 ft/px), and the room measured 2152.78 SF via the import against 538.20 SF via the label. After the fix all pass.
+- **Root cause:** A sheet's scale is feet per IMAGE pixel, and the image is drawn at twice the paper's resolution (`RENDER_SCALE` 2). The import divided by paper points per inch (72) instead of image pixels per inch (144). The list of standard scales already used the right figure, through its own `ratio` helper.
+- **Fix:** `scale.js` only: `scaleFromRatio` now uses that same `ratio` helper. The two doors share one formula, so they agree exactly, not just closely.
+- **Alternatives considered:** Change 72 to 144 in place. Rejected: two copies of the formula is how they disagreed.
+- **Tests added:** `test/scale.test.js`: for 1:20, 1:50, 1:100 and 1:200, the imported scale equals the picked label exactly and reads back as the same label; a 10 m x 5 m room on a 1:50 plan measures 538.20 SF whether its scale was picked, imported, or calibrated on the room's 10 m side.
+- **Regressions checked:** Full suite: 139 of 139 pass. **Not fixed:** projects that already imported a "1:R" scale saved the doubled value on the sheet. Loading does not re-read the scale, so they keep it and their quantities stay 4x. See Unresolved.
+- **Shares a cause with:** none.
+- **Commit:** (human fills in)
+
 ## Assessment B - cad (preview session)
 
 ### Findings list (from initial review)
@@ -141,6 +153,8 @@ Ordered by how much damage each does to quantities someone orders from. Status i
 - **Order of fixes after Finding 1.** Proposed: Finding 2, then Finding 7, then back to the damage order. Human changed it to Finding 2, then 6, then 10, then 7, so that older files are read correctly before copy is fixed, and the load step stops re-pricing zeros first.
 
 ## Unresolved
+
+- **Assessment A: saved projects that imported a "1:R" scale still carry the doubled scale** (Finding 4). Their areas stay 4x and lengths 2x after the fix. Known by reading `document.js` (the scale is stored, not re-read). They can be recognised: the sheet's `scale_source` is "imported" and its scale is exactly twice a standard 1:R. Correcting them on load would move stored quantities, which the load rule forbids, so this is the human's decision. Options: (a) leave them and say so in the release notes; (b) on load, flag such sheets in a note and let the estimator confirm a recalibration; (c) correct them silently on load (breaks the load rule). Estimate: (b) about 45 min.
 
 - **Assessment A: `commit_measurement` does not check the `height_ft` value.** A negative or non-numeric `height_ft` is stored as the wall's own height and priced at 0 ft, a quietly substituted number. It also marks a floor or a count with a height if given one. Known by reading `api.js`; not tested. Next step: run `height_ft` through the same check as `set_measurement_height` (it is in feet, so without the unit conversion), and refuse it on non-wall roles. Estimate: 20 min.
 

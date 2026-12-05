@@ -146,10 +146,10 @@ export function scaleFromCalibration({ feet, pixels }) {
 export function scaleFromRatio(r) {
   const n = Number(r);
   if (!Number.isFinite(n) || n <= 0) return null;
-  // one paper inch is n real inches, i.e. n/12 real feet, over the number of
-  // pixels a paper inch occupies
-  const feet_per_px = n / 12 / PT_PER_IN;
-  return { feet_per_px, label: `1:${n}`, source: "imported" };
+  // the same `ratio` the standard "1:R" entries are built with, so an
+  // imported 1:50 is the picked 1:50 exactly: one paper inch is n/12 real
+  // feet over the IMAGE pixels a paper inch occupies at RENDER_SCALE
+  return { feet_per_px: ratio(n), label: `1:${n}`, source: "imported" };
 }
 
 /**
