@@ -117,7 +117,8 @@ export function needsMetrics(shape) {
     case "deduct":
       return c.area_sf == null && n >= 3;
     case "surface_area":
-      return !c.area_sf && n >= 2;
+      // a wall priced at 0 SF (a 0 ft height, a 0 length) WAS priced
+      return c.area_sf == null && n >= 2;
     case "linear":
       return c.perimeter_lf == null && n >= 2;
     default:

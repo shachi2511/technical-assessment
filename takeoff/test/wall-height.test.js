@@ -136,3 +136,55 @@ test("save, load, save, load gives identical numbers and an identical file", () 
     s.shapes.map((x) => [x.id, x.height_source, x.height_ft, x.computed]),
   );
 });
+
+// ---------------------------------------------------------------------------
+// Load-time heal (Finding 6). Loading prices a measurement that was NEVER
+// priced. A wall priced at zero was priced: zero is a number, not a gap.
+// ---------------------------------------------------------------------------
+
+import { healDocument } from "../src/document.js";
+import { needsMetrics } from "../src/pricing.js";
+
+const zeroWalls = () => ({
+  sheets: [{ sheet_id: "A101", dims: { w: 1000, h: 1000 }, feet_per_px: 0.1 }],
+  conditions: [{ id: "c-wall", finish_tag: "P-2", height_ft: 9 }],
+  shapes: [
+    // a real 0 ft override: 30 LF of base runs along it, 0 SF of wall
+    { id: "zero-height", sheet_id: "A101", condition_id: "c-wall", measure_role: "surface_area",
+      verts_norm: [[0.1, 0.1], [0.4, 0.1]], height_ft: 0, height_source: "override",
+      computed: { area_sf: 0, perimeter_lf: 30 } },
+    // a real measured 0 length: both ends on the same point
+    { id: "zero-length", sheet_id: "A101", condition_id: "c-wall", measure_role: "surface_area",
+      verts_norm: [[0.2, 0.2], [0.2, 0.2]],
+      computed: { area_sf: 0, perimeter_lf: 0 } },
+  ],
+});
+
+test("a wall priced at zero is not re-priced on load", () => {
+  const doc = zeroWalls();
+  const { shapes, healed } = healDocument(doc);
+  assert.equal(healed, 0, "neither wall is missing its numbers");
+  assert.equal(shapes[0], doc.shapes[0], "the 0 ft wall is left exactly as stored");
+  assert.equal(shapes[1], doc.shapes[1], "the 0 LF wall is left exactly as stored");
+  assert.equal(needsMetrics(doc.shapes[0]), false);
+  assert.equal(needsMetrics(doc.shapes[1]), false);
+});
+
+test("a wall priced at zero keeps its numbers through a real load", () => {
+  const raw = { schema: "takeoff.canvas.v1", project_name: "", ...zeroWalls() };
+  const { session, healed } = Session.load(JSON.parse(JSON.stringify(raw)));
+  assert.equal(healed, 0);
+  assert.deepEqual(session.shape("zero-height").computed, { area_sf: 0, perimeter_lf: 30 });
+  assert.deepEqual(session.shape("zero-length").computed, { area_sf: 0, perimeter_lf: 0 });
+});
+
+test("a wall that was never priced is still priced on load", () => {
+  const doc = zeroWalls();
+  const neverA = { ...doc.shapes[0], id: "no-computed", height_source: undefined, height_ft: undefined };
+  delete neverA.computed;
+  const neverB = { ...neverA, id: "empty-computed", computed: {} };
+  const { shapes, healed } = healDocument({ ...doc, shapes: [neverA, neverB] });
+  assert.equal(healed, 2);
+  assert.deepEqual(shapes[0].computed, { area_sf: 270, perimeter_lf: 30 });
+  assert.deepEqual(shapes[1].computed, { area_sf: 270, perimeter_lf: 30 });
+});
