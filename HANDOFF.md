@@ -18,9 +18,9 @@ has the full record of each one. "A3" means Assessment A, Finding 3.
 >
 > Assessment B (cad): the preview session stacked transformations, committed a different
 > result from the one shown, and undo went back to the preview. Arrays also kept stale
-> copies in several cases. Thirteen findings are fixed or documented, each with a test.
-> The suite went from 75 to 135 tests, all passing. The circular array's frame bug is
-> still waiting for a decision (see Unresolved).
+> copies in several cases. Fourteen findings are fixed or documented, each with a test.
+> The suite went from 75 to 140 tests, all passing. Scaling an array's spacing (B14) is
+> left for a product decision (see Unresolved).
 
 
 
@@ -133,6 +133,13 @@ undoable step; it takes a snapshot of the document when it opens.
 - Fix: `filter_objects` in `utils.py` drops an object when a selected array is built on it. Scale opts out (see Decisions).
 - Proof: `TestAnArrayAndItsBaseSelectedTogether`, `TestAChainOfArraysSelectedTogether`, `TestPreviewOfAnArrayAndItsBase`.
 
+**B10. A circular array was wrong when its base was off the origin or turned.** Commit: not yet made (see Anything else).
+- A circular array puts copies in rings around a centre. With the base at (100,0,0) and rings 50 apart, a ring 1 copy sat 61.97 from the axis; it should be 50. With the base turned 90° about X, a copy sat at z = −25 instead of 0.
+- Found by reading code. Confirmed by script, then all 5 new tests failed first.
+- Cause: each copy was turned in its own frame, with the centre only partly converted. This matched the world rule only for a base at the origin, not turned, which is the only case the supplied tests used.
+- Fix: `circ_placements` turns each copy about `Center` and `Axis` in world coordinates, as upstream FreeCAD and `polar_placements` do.
+- Proof: `TestCircularArrayTurnsInWorldCoordinates`. It covers an off-axis base, an off-origin centre, a turned base and an axis along X. It also shows one ring equals a polar array on the moved base.
+
 **B7. An array moved in the same recompute as its base ignored the base's move.** Commit f49b41b.
 - The array was moved right 100 and its base up 9. The copies showed at (100,0,0); they should be at (100,0,9).
 - Found by reading code. Confirmed by script, then 2 new tests failed first.
@@ -201,8 +208,7 @@ undoable step; it takes a snapshot of the document when it opens.
 - Fix: a comment on each says why it is unused. They are not deleted, by your decision: other upstream code may call them.
 - The same commit adds a test that a copied array records its own changes ("a copied array records its own changes, not its original's"). It fails when the pre-B9 code is put back.
 
-B10 (circular array frame), B14 (scale ignores spacing) and B16 (copy shares a list) are not
-fixed; see Unresolved.
+B14 (scale ignores spacing) and B16 (copy shares a list) are not fixed; see Unresolved.
 
 
 
@@ -268,7 +274,7 @@ Changed without being asked:
 | Suite | At start | At end |
 | --- | --- | --- |
 | takeoff | 98 | 143, all pass |
-| cad | 75 | 135, all pass |
+| cad | 75 | 140, all pass |
 
 Both end counts were re-run for this handoff. The cad start count is worked out from
 the worklog: 79 after the first fix, which added 4.
@@ -277,6 +283,7 @@ the worklog: 79 after the first fix, which added 4.
 - **Tests I added:** each finding's entry names its tests. Each was written from the spec and run before the fix. Guards that passed before and after are labelled as guards in the worklog.
 - **Mutation checks:** the B4 cancel tests passed on arrival, because B3 had already fixed the cause. To show they can fail, the old cancel was put back in a throwaway runner: 2 of 5 failed. The B13 copied-array test fails when the pre-B9 code is put back.
 - **Manual experiments:** throwaway scripts confirmed A3, A4, A5 and the B list before any change (2026-12-05). They were not kept. The A3 speed cost was timed: 20,000 shapes x 50 corners re-prices in 35.8 ms on this machine.
+- **A test spec corrected by evidence (B10):** your first spec for the circular tests said every ring-k copy sits exactly k x `RadialDistance` from the axis, wherever the base is. A scratch check of the world rule showed upstream does not do that. With the base at (100,0,0) and radius 50, ring 2 sits at 0, not 100. The spec was corrected before any test was written. The tests now measure each ring against the base moved by k x radius.
 - **Independent calculations:** expected numbers come from geometry worked by hand, not from the code: 20 x 10 ft at double scale = 800 SF; 10 m x 5 m = 50 m2 = 538.20 SF. The B10 decision and B9/B11 fixes were checked against upstream FreeCAD's source (`main` branch, fetched 2026-12-05, no commit pinned).
 
 
@@ -289,6 +296,7 @@ Cleared:
 - A recalibration there and back gives the original numbers (A3).
 - Floors gain no height fields on copy (A7).
 - The cad demo scene's counts are unchanged (12, 6, 22) after B9. They also ran after B7.
+- **The demo scene's rings changed with B10, as intended.** `Count` stays 22, the base stays at (1200,0,0) and the first ring copy stays at (300,0,0). Before, the other copies sat at scattered distances from the origin, from 300 to 3000. After, ring 1 copies are all 300 from the origin and ring 2 copies all 600.
 - Scale with an array and its base gives the same result as before (B12). Pinned by `TestScaleWithAnArrayAndItsBase`.
 - A base selected alone, and `copy=True`, behave as before (B12).
 - Moving only an array still skips the rebuild (B7). Pinned by a test that counts rebuilds.
@@ -303,7 +311,7 @@ Real behaviour changes are listed under Changes made. Not checked:
 
 | Item | How we know | Next step | Estimate |
 | --- | --- | --- | --- |
-| **B10.** Circular array copies are wrong when the base is off the origin or turned. Base at (100,0,0), radius 50: copies sit at 50 and 132.3 from the axis. All should be at 50. | Script; reading `circ_placements`, which still turns each copy in its own frame. | Your choice of option 1-3 (see Assumptions), then fix and test. | 45 min |
+| A circular ring can collapse onto the axis when the base is off-axis. Base at (100,0,0), radius 50: all of ring 2 stacks at (0,0,0). | Known upstream behaviour under the world rule (B10); pinned by a test. Not a bug to fix, by your decision. | None in code. Rings measured from `Center` whatever the base would be a product change. | n/a |
 | **B14.** Scaling an array x2 does not scale its spacing: copies end at x = 200 and 250, not 200 and 300. | Script; today's result is pinned by `TestScaleWithAnArrayAndItsBase`. | A product decision. If yes, scale spacing for uniform factors and update that test. | 1 h |
 | **B16.** A copied object shares its Python handler's list of pending changes with the original. | Script. Only extra rebuilds seen; not every case tested. | Choose: copy the handler independently in `FreeCAD.py`, or reset the list in each `attach`. | 20 min |
 | A preview session never ended keeps the transaction open; later sessions are refused. | Design of B3; not tested. | Decide: `try/finally` in the tool, or a context manager on the session. | 20 min |
@@ -331,7 +339,7 @@ Decided where the spec was silent. Who decided is in brackets.
 - **B, zero and negative counts** (you): any polar, ortho or circular count of 0 or below derives no copies, `Count` 0. **This differs from upstream FreeCAD on purpose.** Upstream returns the base alone (`Count` 1) for polar 0 and circular 0. The spec says "an array that derives no elements has derived an answer", so 0 copies is 0. Treating negatives as 0 keeps −1 and 0 consistent; refusing them on entry would reject values already in saved files. `Symmetry` below 1 still reads as 1, as upstream. **Confirm with the product owner.**
 - **B, circular 1 circle** (Claude's reading, to confirm): "The 'Base' object counts as one circle", so 1 circle is the base alone and 0 circles is nothing.
 - **B, pending changes after cancel** (you): fix the cause in the array's rebuild check (B8), not by clearing the list on cancel, which would fix only the preview path.
-- **B10, circular frame** (open): upstream turns copies about `Center` and `Axis` in world coordinates. Options: (1) world rule as upstream, which moves the demo scene's rings; (2) rings at exactly k x radius about `Center` wherever the base is, which is a product change; (3) `Center` as an offset from the base. Claude recommended (1). **Waiting for you.**
+- **B10, circular frame** (you, option 1; Claude recommended it): copies turn about `Center` and `Axis` in world coordinates, as upstream does. Rejected: (2) rings at exactly k x radius about `Center` wherever the base is, a product change; (3) `Center` as an offset from the base, which nothing in the code or upstream supports. This moves the demo scene's rings (see Regressions considered).
 
 
 
@@ -345,7 +353,7 @@ Decided where the spec was silent. Who decided is in brackets.
 | Preview: one transform, exact commit, one undo step, exact cancel | High | Exact comparisons, no tolerance. The cancel tests were shown to catch the old code. |
 | Arrays rebuild whenever their inputs need it | Moderate | Tested for move, reshape, abort, undo, frozen recompute and reopen. Real FreeCAD's undo was not checked. B16 may cause extra rebuilds. |
 | Zero/negative counts give 0 copies | High that the code does it; the rule itself needs product sign-off | Differs from upstream on purpose. |
-| Circular arrays are right | Low | Correct only with the base at the origin and not turned (B10). |
+| Circular arrays follow the world rule | High | Tested with an off-axis base, an off-origin centre, a turned base and an X axis, and against a polar array. Checked against upstream source, not against a running FreeCAD. |
 
 
 
@@ -359,7 +367,7 @@ Decided where the spec was silent. Who decided is in brackets.
 >   `WORKLOG.md` after every fix.
 > - **What I decided:** the fix order; no regression to undo, so B2 and B3 went in together; the wall height rule; how to read older files
 >   (option 1); "wall"/"condition" wording; re-pricing from geometry; leaving doubled
->   scales as saved; dropping the base when an array is also selected; zero and negative
+>   scales as saved; the world rule for circular arrays (B10); dropping the base when an array is also selected; zero and negative
 >   counts give no copies; keeping the unused helpers; leaving B14 for the product owner.
 > - **What I overruled:**
 >   - Fix order after A1. Claude proposed A2, then A7. I chose A2, A6, A10, then A7, so
@@ -383,7 +391,8 @@ Decided where the spec was silent. Who decided is in brackets.
 
 ## Anything else
 
-- **Commit e91fb46 does not match the worklog.** Its title is "circular copies turn about the centre in world coordinates". The worklog has no fix entry for it and still lists B10 as waiting for you. `circ_placements` still turns each copy in its own frame, and `TestCircularArray` has no off-origin test. Check what e91fb46 contains before the review.
+- **Commit e91fb46's title is misleading.** It reads "circular copies turn about the centre in world coordinates". It actually changed one line of `WORKLOG.md`: Finding 11's commit hash. The B10 fix is in a later commit. `WORKLOG.md` records this under B Finding 10.
+- **Known upstream behaviour:** a circular ring can collapse onto the axis when the base is off-axis (see Unresolved).
 - `WORKLOG.md` leaves the B13 commit blank. `git log` shows it as a33b4a4 ("document unused helpers").
 - `cad/` mixes real upstream FreeCAD code with pure-Python stand-ins; `cad/README.md` says which is which. `FreeCAD.py` is a stand-in, so behaviour that depends on it (undo, copy) may differ from real FreeCAD.
 - A question for the team: should scaling an array scale its spacing (B14)? Also, can a preview session be left open, or is it always modal?

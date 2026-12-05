@@ -381,9 +381,10 @@ def circ_placements(base_placement, r_distance, tan_distance, axis, center,
         for ycount in range(0, n):
             npl = base_placement.copy()
             npl.translate(trans)
-            npl.rotate(npl.Rotation.inverted().multVec(center - trans),
-                       axis,
-                       ycount * angle)
+            # Center and Axis are stated in GLOBAL coordinates (as in
+            # polar_placements and upstream), so the turn is composed on the
+            # left of the moved base placement.
+            npl.rotate(center, axis, ycount * angle, comp=True)
             placements.append(npl)
 
     return placements

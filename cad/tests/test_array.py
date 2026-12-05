@@ -476,5 +476,142 @@ class TestCircularArray(unittest.TestCase):
         self.assertEqual(a.Count, 1)
 
 
+
+def distance_from_axis(point, center, axis):
+    """How far `point` is from the line through `center` along `axis`."""
+    v = point.sub(center)
+    a = App.Vector(axis).normalize()
+    along = v.dot(a)
+    return math.sqrt(max(0.0, v.Length ** 2 - along ** 2))
+
+
+def ring_sizes(r_distance, tan_distance, circles):
+    """Copies per ring, from the property's own description: as many as fit
+    `tan_distance` apart on a circle of radius k * `r_distance`."""
+    return [int(math.floor(2 * k * r_distance * math.pi / tan_distance))
+            for k in range(1, circles)]
+
+
+def rings_of(arr, sizes):
+    """The array's copies split by ring; PlacementList[0] is the base."""
+    out, i = [], 1
+    for n in sizes:
+        out.append(arr.PlacementList[i:i + n])
+        i += n
+    return out
+
+
+class TestCircularArrayTurnsInWorldCoordinates(unittest.TestCase):
+    """Center and Axis are read in WORLD coordinates, as upstream FreeCAD and
+    polar_placements read them. Each ring-k copy is the base moved by
+    k * RadialDistance, then turned about the axis through Center.
+
+    Every base here is away from the identity placement: the old code agreed
+    with this rule only for a base at the origin, not turned.
+
+    The base is moved along axis x lead, where lead is (0,1,0), or (1,0,0)
+    when the axis lies along Y. For axis Z that is -X; for axis X it is +Z.
+    """
+
+    def setUp(self):
+        self.doc = App.newDocument("test")
+        App.ActiveDocument = self.doc
+        self.rect = make_rectangle(10, 5, doc=self.doc)
+
+    def place(self, obj, placement):
+        obj.Placement = placement
+        self.doc.recompute()
+
+    def test_an_off_axis_base_rings_at_the_moved_base_distance_from_the_axis(self):
+        # Base at (100,0,0), R = 50, moved along -X: ring 1 from (50,0,0),
+        # 50 from the axis; ring 2 from (0,0,0), on the axis.
+        self.place(self.rect, App.Placement(App.Vector(100, 0, 0), App.Rotation()))
+        arr = make_circular_array(self.rect, r_distance=50, tan_distance=25,
+                                  number=3, doc=self.doc)
+        sizes = ring_sizes(50, 25, 3)
+        self.assertEqual(arr.Count, 1 + sum(sizes))
+        for k, ring in enumerate(rings_of(arr, sizes), start=1):
+            moved = App.Vector(100 - 50 * k, 0, 0)
+            want = distance_from_axis(moved, App.Vector(), App.Vector(0, 0, 1))
+            for pla in ring:
+                self.assertAlmostEqual(
+                    distance_from_axis(pla.Base, App.Vector(), App.Vector(0, 0, 1)),
+                    want, places=9, msg="ring %d" % k)
+                self.assertAlmostEqual(pla.Base.z, 0.0, places=9)
+        self.assertEqual([round(distance_from_axis(r[0].Base, App.Vector(),
+                                                   App.Vector(0, 0, 1)), 9)
+                          for r in rings_of(arr, sizes)], [50.0, 0.0])
+
+    def test_an_off_origin_centre_is_measured_from_that_centre(self):
+        # Centre (30,40,0). Ring 1 moved base (50,0,0) is sqrt(20^2 + 40^2)
+        # = 44.72 from the axis; ring 2 moved base (0,0,0) is 50.
+        center = App.Vector(30, 40, 0)
+        self.place(self.rect, App.Placement(App.Vector(100, 0, 0), App.Rotation()))
+        arr = make_circular_array(self.rect, r_distance=50, tan_distance=25,
+                                  number=3, center=center, doc=self.doc)
+        sizes = ring_sizes(50, 25, 3)
+        for k, ring in enumerate(rings_of(arr, sizes), start=1):
+            want = distance_from_axis(App.Vector(100 - 50 * k, 0, 0), center,
+                                      App.Vector(0, 0, 1))
+            for pla in ring:
+                self.assertAlmostEqual(
+                    distance_from_axis(pla.Base, center, App.Vector(0, 0, 1)),
+                    want, places=9, msg="ring %d" % k)
+        self.assertAlmostEqual(math.hypot(20, 40), 44.72135955, places=8)
+
+    def test_a_turned_base_keeps_its_height_and_each_copy_turns_by_its_ring_angle(self):
+        base = App.Placement(App.Vector(0, 0, 0),
+                             App.Rotation(App.Vector(1, 0, 0), 90))
+        self.place(self.rect, base)
+        arr = make_circular_array(self.rect, r_distance=50, tan_distance=25,
+                                  number=3, doc=self.doc)
+        sizes = ring_sizes(50, 25, 3)
+        for k, (n, ring) in enumerate(zip(sizes, rings_of(arr, sizes)), start=1):
+            for y, pla in enumerate(ring):
+                self.assertAlmostEqual(pla.Base.z, base.Base.z, places=9,
+                                       msg="ring %d copy %d" % (k, y))
+                want = App.Rotation(App.Vector(0, 0, 1), y * 360.0 / n) * base.Rotation
+                self.assertTrue(pla.Rotation.isSame(want, 1e-9),
+                                "ring %d copy %d: %r" % (k, y, pla.Rotation))
+                self.assertAlmostEqual(pla.Base.Length, 50 * k, places=9)
+
+    def test_an_axis_along_x_keeps_every_copy_in_a_plane_across_x(self):
+        # Base at (7,0,0) turned 30 deg about Z, so its own frame is not the
+        # world's. Moved along +Z, then turned about X: x stays 7.
+        self.place(self.rect, App.Placement(App.Vector(7, 0, 0),
+                                            App.Rotation(App.Vector(0, 0, 1), 30)))
+        axis = App.Vector(1, 0, 0)
+        arr = make_circular_array(self.rect, r_distance=50, tan_distance=25,
+                                  number=3, axis=axis, doc=self.doc)
+        sizes = ring_sizes(50, 25, 3)
+        for k, ring in enumerate(rings_of(arr, sizes), start=1):
+            for pla in ring:
+                self.assertAlmostEqual(pla.Base.x, 7.0, places=9, msg="ring %d" % k)
+                self.assertAlmostEqual(distance_from_axis(pla.Base, App.Vector(), axis),
+                                       50 * k, places=9, msg="ring %d" % k)
+
+    def test_one_ring_equals_a_polar_array_on_the_moved_base(self):
+        center = App.Vector(30, 40, 0)
+        turn = App.Rotation(App.Vector(0, 0, 1), 30)
+        self.place(self.rect, App.Placement(App.Vector(100, 0, 0), turn))
+        circ = make_circular_array(self.rect, r_distance=50, tan_distance=25,
+                                   number=2, center=center, doc=self.doc)
+        n = ring_sizes(50, 25, 2)[0]
+        self.assertEqual(circ.Count, 1 + n)
+
+        moved = make_rectangle(10, 5, doc=self.doc)
+        self.place(moved, App.Placement(App.Vector(50, 0, 0), turn))
+        polar = make_polar_array(moved, number=n, angle=360, center=center,
+                                 doc=self.doc)
+        self.assertEqual(polar.Count, n)
+
+        def key(p):
+            return (round(p.Base.x, 6), round(p.Base.y, 6), round(p.Base.z, 6))
+        ring = sorted(circ.PlacementList[1:], key=key)
+        fan = sorted(polar.PlacementList, key=key)
+        for got, want in zip(ring, fan):
+            self.assertTrue(got.isSame(want, 1e-9), "%r != %r" % (got, want))
+
+
 if __name__ == "__main__":
     unittest.main()
