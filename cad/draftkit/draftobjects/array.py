@@ -310,8 +310,9 @@ def polar_placements(base_placement, center, angle, number, axis, axisvector):
     The elements cover `angle` degrees about `axis` through `center`, starting
     at the base object.
     """
-    if number == 0:
-        # Decision (Finding 6): zero copies derive no elements at all.
+    if number <= 0:
+        # Decisions: zero copies derive no elements at all, and a count below
+        # zero is treated as zero.
         return []
 
     placements = [base_placement.copy()]
@@ -354,8 +355,9 @@ def circ_placements(base_placement, r_distance, tan_distance, axis, center,
         lead = (1, 0, 0)
 
     direction = axis.cross(App.Vector(lead)).normalize()
-    if circle_number == 0:
-        # The Base counts as one circle; zero circles is not even the Base.
+    if circle_number <= 0:
+        # The Base counts as one circle; zero circles is not even the Base,
+        # and a count below zero is treated as zero.
         return []
     placements = [base_placement.copy()]
 

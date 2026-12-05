@@ -12,7 +12,9 @@ The brief is `task-specification.md`. The final write-up follows `HANDOFF_TEMPLA
 - Never edit or delete an existing test to make it pass without saying so explicitly and
   explaining why.
 - Treat zero as a real value everywhere. Never let 0 fall back to a default.
-- Do not run git commands; the human commits.
+- Do not run git commands; the human commits. One exception: after the human says they
+  have committed, run `git log -1 --format=%h` (read-only) to fill in WORKLOG.md Commit
+  lines. Never run `git add`, `git commit` or any other git command.
 - When a decision is the human's to make (ambiguous spec), present 2-3 options with
   tradeoffs and wait.
 

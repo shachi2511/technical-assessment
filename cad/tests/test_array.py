@@ -300,6 +300,44 @@ class TestAComputedZeroIsAnAnswer(unittest.TestCase):
                          before)
         self.assertEqual(len(arr.Shape.Children), 4)
 
+    # Decision: any count below 0 is treated as 0 - no elements.
+
+    def test_a_negative_polar_count_derives_no_copies(self):
+        for angle in (360, 90):
+            with self.subTest(angle=angle):
+                arr = make_polar_array(self.base, number=-1, angle=angle, doc=self.doc)
+                self.assertShowsNothing(arr)
+
+    def test_a_negative_circle_count_derives_no_copies(self):
+        arr = make_circular_array(self.base, r_distance=50, tan_distance=25,
+                                  number=-1, doc=self.doc)
+        self.assertShowsNothing(arr)
+
+    def test_a_negative_ortho_count_derives_no_copies(self):
+        for name in ("NumberX", "NumberY", "NumberZ"):
+            with self.subTest(name):
+                arr = self._ortho()
+                setattr(arr, name, -1)
+                self.doc.recompute()
+                self.assertShowsNothing(arr)
+
+    def test_a_negative_count_survives_save_and_reopen_as_no_copies(self):
+        arrays = [make_polar_array(self.base, number=-1, doc=self.doc),
+                  make_circular_array(self.base, number=-1, doc=self.doc)]
+        ortho = self._ortho()
+        ortho.NumberX = -1
+        arrays.append(ortho)
+        self.doc.recompute()
+        buf = self.doc.saveToBuffer()
+        self.doc.restoreFromBuffer(buf)
+        for arr in arrays:
+            with self.subTest(arr.Name):
+                again = self.doc.getObject(arr.Name)
+                self.assertShowsNothing(again)
+                again.touch()
+                self.doc.recompute()
+                self.assertShowsNothing(again)
+
     def test_a_zero_count_survives_save_and_reopen(self):
         arr = self._ortho()
         arr.NumberX = 0
