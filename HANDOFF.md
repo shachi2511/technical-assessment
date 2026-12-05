@@ -6,22 +6,12 @@ has the full record of each one. "A3" means Assessment A, Finding 3.
 
 
 
+
 ## Summary
 
-> **DRAFT: rewrite in your own voice.**
->
-> Assessment A (takeoff): the per-wall height feature was half-built. A wall set to 0 ft
-> was priced at its condition's height, and save, copy and the reports each lost or
-> misread the wall's own height. Separately, recalibration and imported scales gave wrong
-> areas (up to 4x). Ten findings are fixed, each with a test. The suite went from 98 to 143
-> tests, all passing. Six smaller items are left (see Unresolved).
->
-> Assessment B (cad): the preview session stacked transformations, committed a different
-> result from the one shown, and undo went back to the preview. Arrays also kept stale
-> copies in several cases. Thirteen findings are fixed, each with a test. One (B13) is
-> documented only, with no test of its own.
-> The suite went from 75 to 140 tests, all passing. Scaling an array's spacing (B14) is
-> left for a product decision (see Unresolved).
+**Assessment A (takeoff).** I found the per-wall height feature half-built: a wall set to 0 ft was still priced at its condition's height, and saving, copying and the reports each lost or misread a wall's own height. While working through it I also found that recalibrating a sheet and importing a scale could give floor areas up to 4x wrong, which matters most because people order material from these numbers. I fixed ten findings, each with a test written to fail first, and the suite went from 98 to 143 tests, all passing. Six smaller items are left, and each is written up under Unresolved with a next step.
+
+**Assessment B (cad).** The preview session didn't do what the spec asked: moves stacked instead of replacing each other, commit saved something different from what was shown, and undo went back to the preview rather than to before it. Arrays also kept stale copies in several cases. I fixed thirteen findings, each with a test, and documented one more (B13, two unused helpers) without changing it. The suite went from 75 to 140 tests, all passing. One item is left open on purpose: whether scaling an array should also scale the spacing between its copies is a product decision, so I've logged it rather than guessed.
 
 
 
