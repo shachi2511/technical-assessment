@@ -350,6 +350,48 @@ class TestAComputedZeroIsAnAnswer(unittest.TestCase):
         self.assertShowsNothing(again)
 
 
+class TestReopeningAFile(unittest.TestCase):
+    """base.py: the recorded property changes belong to the session that saved
+    the file and mean nothing after a reopen, so onDocumentRestored drops
+    them, and every subclass that overrides it chains up on every path."""
+
+    def setUp(self):
+        self.doc = App.newDocument("reopen")
+        App.ActiveDocument = self.doc
+        self.base = make_rectangle(4, 4, doc=self.doc)
+        self.arr = make_ortho_array(self.base, v_x=App.Vector(50, 0, 0),
+                                    n_x=2, n_y=1, n_z=1, doc=self.doc)
+
+    def test_reopening_drops_the_changes_recorded_before_the_save(self):
+        # a real way to leave a recorded change behind: an aborted move
+        self.doc.openTransaction("move the array")
+        self.arr.Placement = App.Placement(App.Vector(100, 0, 0), App.Rotation())
+        self.doc.abortTransaction()
+        self.assertEqual(self.arr.Proxy.props_changed, ["Placement"])
+        self.doc.restoreFromBuffer(self.doc.saveToBuffer())
+        again = self.doc.getObject(self.arr.Name)
+        self.assertFalse(hasattr(again.Proxy, "props_changed"),
+                         getattr(again.Proxy, "props_changed", None))
+
+    def test_a_file_from_an_older_build_gets_count_and_placementlist_filled_in(self):
+        from draftutils import messages
+        # what a pre-v0.21 file holds: no Count and no PlacementList
+        self.arr.removeProperty("Count")
+        self.arr.removeProperty("PlacementList")
+        buf = self.doc.saveToBuffer()
+        messages.clear()
+        self.doc.restoreFromBuffer(buf)
+        again = self.doc.getObject(self.arr.Name)
+        self.assertEqual(again.Count, 2)
+        self.assertEqual([(round(p.Base.x, 9), round(p.Base.y, 9)) for p in again.PlacementList],
+                         [(0.0, 0.0), (50.0, 0.0)])
+        self.assertEqual(again.getEditorMode("Count"), 1)  # read-only, as on a new array
+        logged = [text for kind, text in messages.LOG if kind == "log"]
+        self.assertIn("v0.21, " + again.Name + ", added property 'Count'", logged)
+        self.assertIn("v1.1, " + again.Name + ", added hidden property 'PlacementList'", logged)
+        self.assertFalse(hasattr(again.Proxy, "props_changed"))
+
+
 class TestCircularArray(unittest.TestCase):
     def setUp(self):
         self.doc = App.newDocument("test")

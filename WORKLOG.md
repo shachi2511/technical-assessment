@@ -166,7 +166,7 @@ Ordered as the human set it: first the owed preview feature, then the array's de
    - A polar array (copies around a centre) with `NumberPolar` 0 gives `Count` 1, the base alone. Decided: it should give 0 (see Decisions). Upstream FreeCAD (the original open-source code this is taken from) returns 1.
 7. **An array moved in the same recompute as its base ignores the base's move.** The base moves up 9 and the array moves right 100, then the document recomputes. `PlacementList` stays at z = 0 and the copies show at (100,0,0) and (150,0,0). They should be at (100,0,9) and (150,0,9). Moving the base alone works (z = 9). `Array.execute` skips the rebuild whenever only its own `Placement` changed. It does not notice that its base changed too. Confirmed. **Fixed** (see Finding 7 below).
 8. **After an abort or an undo, an array ignores its base's next move.** The array is moved inside a transaction, which is then aborted (or committed and undone). The array keeps `props_changed = ['Placement']`. The base is then moved up 9 and the document recomputed: the array stays at z = 0; it should be at 9. Undo restores properties but not the state the object's Python handler keeps. That handler is called the proxy; it is not copied into the snapshot. Wires keep the same leftover, but nothing upstream triggers their rebuild, so no wrong number was seen for them. Confirmed. **Fixed** (see Finding 8 below).
-9. **Reopening a file does not clear `props_changed` for an array.** `Array.onDocumentRestored` returns early without calling the base class, which is what clears the list. `base.py` says every path must call it. The likely effect is the same as Finding 8 after a reopen. Upstream FreeCAD calls the base class first, before the early return. Suspected from reading; not run.
+9. **Reopening a file does not clear `props_changed` for an array.** `Array.onDocumentRestored` returns early without calling the base class, which is what clears the list. `base.py` says every path must call it. The likely effect is the same as Finding 8 after a reopen. Upstream FreeCAD calls the base class first, before the early return. Suspected from reading; not run. **Fixed** (see Finding 9 below).
 10. **A circular array is wrong when its base is away from the origin or turned.** A circular array places copies in rings around a centre. Test: centre at the origin, one ring at radius 50, 4 copies.
     - Base at (100,0,0): the copies sit at 50 and at 132.3 from the axis; all should sit at 50.
     - Base at the origin, turned 90° about X: the copies sit at 25 and 50 from the axis, at heights -43.3, 0 and 43.3; all should sit at 50, height 0.
@@ -427,6 +427,23 @@ Ordered as the human set it: first the owed preview feature, then the array's de
   - "a negative count survives save and reopen as no copies": all three kinds, also after a forced recompute.
 - **Regressions checked:** Full suite: 128 of 128 pass. The throwaway script was re-run: every negative count now gives 0. `Symmetry` −2 still gives 13 copies, unchanged by decision.
 - **Shares a cause with:** Finding 6.
+- **Commit:** 059431f
+
+### Finding 9: Reopening a file kept an array's recorded changes from before the save
+- **Behaviour:**
+  - An array was moved inside a transaction that was then aborted. That left a recorded change, `['Placement']`, on the array's Python handler (its proxy). The document was saved and reopened, and the array still carried `['Placement']`; it should carry nothing.
+  - Since Finding 8 this no longer gives a wrong number, so the test checks the recorded list directly.
+- **How found:** Reading `Array.onDocumentRestored` in `array.py` against `base.py`, which says every subclass must call the base class on every path. Upstream FreeCAD calls it first.
+- **How confirmed:** `tests/test_array.py`, class `TestReopeningAFile`. Before the fix, "reopening drops the changes recorded before the save" failed: `['Placement']` was still there. After the fix it passes.
+- **Root cause:** The method returned early for any file that already had `Count` and `PlacementList`, which is every current file. It assumed the base class had nothing to do. But the base class is what clears the recorded changes.
+- **Fix:** `array.py`, `Array.onDocumentRestored`: call the base class first, before the early return, as upstream does.
+- **Alternatives considered:** Clear the list in the early-return branch only. Rejected: any later path that returns early would have to remember to do the same. Calling the base class first covers every path.
+- **Tests added:** `TestReopeningAFile`:
+  - "reopening drops the changes recorded before the save".
+  - "a file from an older build gets Count and PlacementList filled in": a saved array with both properties removed is reopened. `Count` comes back as 2, the placements at (0,0) and (50,0). `Count` is read-only again. Both migration messages are logged ("v0.21 ... added property 'Count'" and "v1.1 ... added hidden property 'PlacementList'"), and nothing is left recorded. This test passed before and after; it guards the migration path.
+- **Regressions checked:** Full suite: 130 of 130 pass. The demo scene's counts are unchanged (12, 6, 22).
+  - **Side effect, confirmed by throwaway script, no permanent test:** copying an object calls the same method through `attach`. Before the fix, a copied array's handler shared its original's list of recorded changes, the same list object (22 entries in the script). A change recorded on one appeared on the other. Now the copy starts with an empty list of its own.
+- **Shares a cause with:** Finding 8 (recorded changes outliving the state they describe).
 - **Commit:** (human fills in)
 
 ## Decisions
