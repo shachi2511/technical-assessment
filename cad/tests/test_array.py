@@ -403,6 +403,29 @@ class TestReopeningAFile(unittest.TestCase):
         self.assertFalse(hasattr(again.Proxy, "props_changed"),
                          getattr(again.Proxy, "props_changed", None))
 
+    def test_a_copied_array_records_its_own_changes_not_its_originals(self):
+        # Copying goes through the same restore path (attach). The copy's
+        # record of changes must be its own: a change recorded on one array
+        # is not a change to the other.
+        self.doc.openTransaction("move the array")
+        self.arr.Placement = App.Placement(App.Vector(100, 0, 0), App.Rotation())
+        self.doc.abortTransaction()
+        self.assertEqual(self.arr.Proxy.props_changed, ["Placement"])
+        copy = self.doc.copyObject(self.arr)
+        self.assertFalse(hasattr(copy.Proxy, "props_changed"),
+                         getattr(copy.Proxy, "props_changed", None))
+        # (Copying currently also appends the copy's property set-up to the
+        # ORIGINAL's list - Finding 16 - so only what happens after the copy
+        # is compared here.)
+        self.arr.NumberX = 3
+        self.assertEqual(self.arr.Proxy.props_changed[-1], "NumberX")
+        self.assertFalse(hasattr(copy.Proxy, "props_changed"),
+                         getattr(copy.Proxy, "props_changed", None))
+        original_before = list(self.arr.Proxy.props_changed)
+        copy.NumberY = 2
+        self.assertEqual(copy.Proxy.props_changed, ["NumberY"])
+        self.assertEqual(self.arr.Proxy.props_changed, original_before)
+
     def test_a_file_from_an_older_build_gets_count_and_placementlist_filled_in(self):
         from draftutils import messages
         # what a pre-v0.21 file holds: no Count and no PlacementList

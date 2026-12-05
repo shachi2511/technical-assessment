@@ -177,9 +177,10 @@ Ordered as the human set it: first the owed preview feature, then the array's de
 12. **Moving an array together with its base moves the array twice.** `move([array, base], 10 in X)` first shows the copies moved by 10. Finding 7 hides the double move: the rebuild is skipped. At the next full rebuild (any parameter change), the copies jump to a move of 20: (20,0,0) and (70,0,0). They should be at (10,0,0) and (60,0,0). Confirmed. Since the Findings 7+8 fix, the double move shows at once: (20,0,0) and (70,0,0) right after the move.
     - Decided: drop the base when its array is also selected (see Decisions). **Fixed** (see Finding 12 below).
 13. **Selection filtering does not do what its description says; two helpers are unused.** `filter_objects` in `utils.py` only removes duplicates. It ignores its `copy` argument and does not drop array copies or bases as its description says. `is_modification_allowed` and `dependents_of` are defined but nothing calls them. Needs confirming: what should be filtered is tied to Finding 12's decision.
-    - Since Finding 12: `filter_objects` drops an array's base and uses its `copy` argument. Both helpers are still unused; see Finding 12, Regressions checked.
+    - Since Finding 12: `filter_objects` drops an array's base and uses its `copy` argument. **Documented, not changed** (see Finding 13 below).
 14. **Scaling an array never scales the spacing between its copies.** Not to be fixed now (human's decision); details under Unresolved.
 15. **A negative polar or circular count gave the base alone.** Found with Finding 6. Polar −1 and circular −1 gave `Count` 1; ortho −1 gave 0. **Fixed** (see Finding 15 below).
+16. **Copying an object shares its Python handler's list of recorded changes with the original.** Found while pinning the Finding 9 side effect. Not fixed; see Unresolved.
 
 ### Finding 5: A group given alone did not preview its contents; a group in a list moved the group itself
 - **Behaviour:** The test scene has a group holding a rectangle at (7,0,0) and a nested group with another rectangle. The preview is a move of (3,4,0) with a 30° turn.
@@ -442,7 +443,8 @@ Ordered as the human set it: first the owed preview feature, then the array's de
   - "reopening drops the changes recorded before the save".
   - "a file from an older build gets Count and PlacementList filled in": a saved array with both properties removed is reopened. `Count` comes back as 2, the placements at (0,0) and (50,0). `Count` is read-only again. Both migration messages are logged ("v0.21 ... added property 'Count'" and "v1.1 ... added hidden property 'PlacementList'"), and nothing is left recorded. This test passed before and after; it guards the migration path.
 - **Regressions checked:** Full suite: 130 of 130 pass. The demo scene's counts are unchanged (12, 6, 22).
-  - **Side effect, confirmed by throwaway script, no permanent test:** copying an object calls the same method through `attach`. Before the fix, a copied array's handler shared its original's list of recorded changes, the same list object (22 entries in the script). A change recorded on one appeared on the other. Now the copy starts with an empty list of its own.
+  - **Side effect:** copying an object calls the same method through `attach`. Before the fix, a copied array's handler kept sharing its original's list of recorded changes, the same list object (22 entries in the script). Now the copy ends up with an empty list of its own. Pinned later by "a copied array records its own changes, not its original's" (see Finding 13's change); that test fails against the old early return.
+  - **Correction (found while writing that test):** this entry first said the copy no longer shares anything. Not quite. While the copy sets up its properties, they are still appended to the original's list, and only afterwards does the copy get its own. See Finding 16.
 - **Shares a cause with:** Finding 8 (recorded changes outliving the state they describe).
 - **Commit:** b20596b
 
@@ -463,6 +465,22 @@ Ordered as the human set it: first the owed preview feature, then the array's de
 - **Regressions checked:** Full suite: 134 of 134 pass.
 - **Shares a cause with:** none.
 - **Commit:** f738b9e
+
+### Finding 13: Two selection helpers are unused - documented, not changed
+- **Behaviour:** Nothing a user sees. `is_modification_allowed` and `dependents_of` in `utils.py` are defined, but move, rotate, scale and the preview never call them.
+- **How found:** Reading code (initial review); searched for callers.
+- **How confirmed:** A search of `draftkit/` finds no caller of either.
+- **Root cause:** Both look written for the preview feature. The design went another way:
+  - Finding 12's narrower rule replaced `is_modification_allowed`, which refuses every array base, even one selected alone.
+  - Aborting the session's transaction replaced `dependents_of` (Finding 4).
+- **Fix:** `utils.py`: a one-line comment on each saying it is unused by move, rotate, scale and the preview, and why. Not deleted, by the human's decision: `draftkit` is upstream code, and callers outside this subset may exist.
+- **Alternatives considered:**
+  - Delete both. Rejected by the human: possible upstream callers.
+  - Make `is_modification_allowed` follow the Finding 12 rule. Not done: nothing calls it, so the change could not be tested through real use.
+- **Tests added:** none for the helpers. In the same change: `tests/test_array.py`, `TestReopeningAFile`, "a copied array records its own changes, not its original's". It pins the Finding 9 side effect. The copy starts with no recorded changes; a change on the original does not reach the copy; a change on the copy does not reach the original. It passes now and fails when the pre-Finding-9 early return is put back (throwaway runner).
+- **Regressions checked:** cad suite: 135 of 135 pass. takeoff suite (`npm test`): 143 of 143 pass.
+- **Shares a cause with:** Finding 12 (the selection rule that replaced one helper).
+- **Commit:** (human fills in)
 
 ## Decisions
 
@@ -499,6 +517,15 @@ Ordered as the human set it: first the owed preview feature, then the array's de
 
 ## Unresolved
 
+- **Assessment B: copying an object shares its Python handler's list of recorded changes with the original (Finding 16).**
+  - The stand-in kernel's `copyObject` makes a shallow copy of the handler, so both handlers point at one list.
+  - Copied Wire: they keep sharing it for good. After `copy.Closed = True`, the original's list reads `['Placement', 'Points', 'Closed', 'Closed']`.
+  - Copied array: the copy's property set-up (about 21 entries) is appended to the original's list, if the original had one at copy time. Then the copy gets its own (Finding 9).
+  - Effect found: extra rebuilds only. I traced the cases and found none where a needed rebuild is skipped, but not every case was tested.
+  - Found by throwaway script while writing the Finding 13 test.
+  - Next step, for the human to choose: (a) `copyObject` in `FreeCAD.py` gives the copy an independent handler. Real FreeCAD rebuilds a copy's handler from saved state, so it shares nothing; not checked in the C++. (b) Each Draft object's `attach` drops the inherited list before setting up properties. That covers Draft objects only.
+  - Estimate: 20 min with tests.
+- **Assessment B: Finding 10, the circular array's centre and axis, is waiting for the human.** The decided world rule (upstream) gives each ring the shifted base's distance from the axis, which equals k x `RadialDistance` only when the base sits on `Center`. With a base at (100,0,0) and R = 50, ring 2 collapses onto the axis (distance 0). The demo scene's rings would move from 900 and 1800 around the panel (today) to 300 and 600 around the origin. Options offered: (1) world rule as decided, with test 1 restated; (2) rings at exactly k x R about `Center` wherever the base is (a product change); (3) `Center` as an offset from the base, fixing only the turned-base frame. Recommended (1). Next step: the human chooses. Estimate: 45 min with tests.
 - **Assessment B: scaling an array never scales the spacing between its copies (Finding 14).** An array has 2 copies, 50 apart, and its own placement at x = 100. It is scaled x2 about the origin, together with its base. The copies end at x = 200 and 250, each 8 wide; a true x2 would put them at 200 and 300. `scale` scales the array's position and the base's geometry, but never the array's intervals. Shown by a throwaway script on 2026-12-05. `TestScaleWithAnArrayAndItsBase` pins today's result. Not fixed, by the human's decision. It predates the preview feature. Whether scaling an array should scale its intervals (and its radial and tangential distances) is a product decision for the product owner. Next step: get that decision. If yes, scale the interval vectors and distances by the factor (uniform factors only), and update the pinning test. Estimate: 1 h including tests.
 - **Assessment B: a preview session that is never committed or cancelled keeps the document's transaction open.** Every later session on that document is then refused. A plain `openTransaction` elsewhere would silently replace it. Known from the Finding 3 design; not tested. Next step: decide with the human whether the interactive tool guarantees an end (for example `try/finally`), or whether the session should offer a context manager. Estimate: 20 min.
 - **Assessment B: objects created during an open session are removed by cancel.** Abort restores the document as it was at open. The preview itself creates nothing, so this matters only if other code adds objects mid-session. Known by reading `Document._restore`; not tested. Next step: confirm with the human that a session is modal. Estimate: 5 min.

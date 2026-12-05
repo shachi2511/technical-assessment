@@ -101,6 +101,7 @@ def filter_objects(objects, copy=False, keep_array_bases=False):
     return [obj for obj in out if obj.Name not in built_on]
 
 
+# Unused by move/rotate/scale/preview: it would refuse a Base selected alone, which stays movable.
 def is_modification_allowed(obj):
     """False for an object whose placement is owned by something else."""
     for parent in obj.InList:
@@ -109,6 +110,7 @@ def is_modification_allowed(obj):
     return True
 
 
+# Unused by move/rotate/scale/preview: cancel restores dependents by aborting its transaction.
 def dependents_of(objects):
     """Every object whose shape is derived, directly or transitively, from one
     of `objects`."""
