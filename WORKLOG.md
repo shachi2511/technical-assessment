@@ -462,7 +462,7 @@ Ordered as the human set it: first the owed preview feature, then the array's de
   - "moving a one-copy partial array does not raise": the copy shows at the new height, z = 7. This covers the placement-only shortcut from Finding 7, which now works out the placements first.
 - **Regressions checked:** Full suite: 134 of 134 pass.
 - **Shares a cause with:** none.
-- **Commit:** (human fills in)
+- **Commit:** f738b9e
 
 ## Decisions
 
