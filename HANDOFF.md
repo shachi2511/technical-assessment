@@ -192,14 +192,15 @@ undoable step; it takes a snapshot of the document when it opens.
 - Found by reading `array.py` against `base.py`. Confirmed: 1 new test failed first.
 - Cause: `Array.onDocumentRestored` returned early without calling the base class, which clears the list.
 - Fix: call the base class first, as upstream FreeCAD does.
+- Side effect, fixed and tested: copying an object runs the same method, so a copied array now ends up with a change list of its own instead of sharing its original's. Pinned by "a copied array records its own changes, not its original's" (added in a33b4a4), which fails with the old code put back. What is left of the sharing is B16.
 - Proof: `TestReopeningAFile`.
 
 **B13. Two selection helpers are unused.** Commit a33b4a4.
 - `is_modification_allowed` and `dependents_of` in `utils.py` have no callers. No user-visible effect.
-- Fix: a comment on each says why it is unused. They are not deleted, by your decision: other upstream code may call them.
+- Fix: a comment on each says why it is unused. They are not deleted, by my decision: other upstream code may call them.
 - The same commit adds a test that a copied array records its own changes ("a copied array records its own changes, not its original's"). It fails when the pre-B9 code is put back.
 
-B14 (scale ignores spacing) and B16 (copy shares a list) are not fixed; see Unresolved.
+B14 (scale ignores spacing) and the remainder of B16 (copy shares a change list during the copy, and for wires for good) are not fixed; see Unresolved.
 
 
 
@@ -274,8 +275,8 @@ printed before any change ("Ran 75 tests" for cad).
 - **Tests I added:** each finding's entry names its tests. Each was written from the spec and run before the fix. Guards that passed before and after are labelled as guards in the worklog.
 - **Mutation checks:** the B4 cancel tests passed on arrival, because B3 had already fixed the cause. To show they can fail, the old cancel was put back in a throwaway runner: 2 of 5 failed. The copied-array test added in the B13 commit (it pins a B9 side effect) fails when the pre-B9 code is put back.
 - **Manual experiments:** throwaway scripts confirmed A3, A4 and A5, and most of the B list before any change (2026-12-05; B9 and B13 were found by reading only). They were not kept. The A3 speed cost was timed: 20,000 shapes x 50 corners re-prices in 35.8 ms on this machine.
-- **A test spec corrected by evidence (B10):** your first spec for the circular tests said every ring-k copy sits exactly k x `RadialDistance` from the axis, wherever the base is. A scratch check of the world rule showed upstream does not do that. With the base at (100,0,0) and radius 50, ring 2 sits at 0, not 100. The spec was corrected before any test was written. The tests now measure each ring against the base moved by k x radius.
-- **Independent calculations:** expected numbers come from geometry worked by hand, not from the code: 20 x 10 ft at double scale = 800 SF; 10 m x 5 m = 50 m2 = 538.20 SF. The B10 rule and `HasPendingTransaction` were checked against upstream FreeCAD's source (`main` branch, fetched 2026-12-05, no commit pinned). The B9 and B11 fixes follow upstream's code as the worklog describes it; no separate source check is recorded for them.
+- **A test spec corrected by evidence (B10):** my first spec for the circular tests said every ring-k copy sits exactly k x `RadialDistance` from the axis, wherever the base is. A scratch check of the world rule showed upstream does not do that. With the base at (100,0,0) and radius 50, ring 2 sits at 0, not 100. The spec was corrected before any test was written. The tests now measure each ring against the base moved by k x radius.
+- **Independent calculations:** expected numbers come from geometry worked by hand, not from the code: 20 x 10 ft at double scale = 800 SF; 10 m x 5 m = 50 m2 = 538.20 SF. The B10 rule and `HasPendingTransaction` were checked against upstream FreeCAD's source (`main` branch, fetched 2026-12-05, no commit pinned). Upstream's `onDocumentRestored` and `polar_placements` were also fetched and checked (`main` branch, 2026-12-05), for the B9 and B11 fixes.
 
 
 
@@ -302,9 +303,9 @@ Real behaviour changes are listed under Changes made. Not checked:
 
 | Item | How we know | Next step | Estimate |
 | --- | --- | --- | --- |
-| A circular ring can collapse onto the axis when the base is off-axis. Base at (100,0,0), radius 50: all of ring 2 stacks at (0,0,0). | Known upstream behaviour under the world rule (B10); pinned by a test. Not a bug to fix, by your decision. | None in code. Rings measured from `Center` whatever the base would be a product change. | n/a |
+| A circular ring can collapse onto the axis when the base is off-axis. Base at (100,0,0), radius 50: all of ring 2 stacks at (0,0,0). | Known upstream behaviour under the world rule (B10); pinned by a test. Not a bug to fix, by my decision. | None in code. Rings measured from `Center` whatever the base would be a product change. | n/a |
 | **B14.** Scaling an array x2 does not scale its spacing: copies end at x = 200 and 250, not 200 and 300. | Script; today's result is pinned by `TestScaleWithAnArrayAndItsBase`. | A product decision. If yes, scale spacing for uniform factors and update that test. | 1 h |
-| **B16.** A copied object shares its Python handler's list of pending changes with the original. | Script. Only extra rebuilds seen; not every case tested. | Choose: copy the handler independently in `FreeCAD.py`, or reset the list in each `attach`. | 20 min |
+| **B16 (remainder).** A copied array now gets its own change list (see B9). Still shared: while an array is copied, about 21 set-up entries are added to the original's list; a copied wire shares its original's list for good (after `copy.Closed = True` the original reads `['Placement', 'Points', 'Closed', 'Closed']`). | Script, re-run on the current code for this handoff. Only extra rebuilds seen; not every case tested. | Choose: copy the handler independently in `FreeCAD.py`, or reset the list in each `attach`. | 20 min |
 | A preview session never ended keeps the transaction open; later sessions are refused. | Design of B3; not tested. | Decide: `try/finally` in the tool, or a context manager on the session. | 20 min |
 | Objects created during an open session are removed by cancel. | Reading `Document._restore`; not tested. | Confirm a session is modal. | 5 min |
 | **A11.** A 0 multiplier would be billed at x1 if it reached the roll-up (`multiplier \|\| 1`). | Reading. Load-time repair stops it; other write paths not checked. | Search every place a multiplier is set; test any that skip the guard. | 20 min |
@@ -320,17 +321,17 @@ Real behaviour changes are listed under Changes made. Not checked:
 
 Decided where the spec was silent. Who decided is in brackets.
 
-- **A, wall height rule** (you): `height_source: "override"` uses `height_ft` exactly, 0 included; anything else follows the condition. Alternative: any `height_ft` is an override, which cannot tell a cleared wall from a 0 ft wall.
-- **A, older files (A10)** (you, option 1 of 3): read each wall the way the build that wrote it priced it. No marker and `height_ft` > 0 means an override; 0 or no `height_ft` means it follows the condition. A stale area is kept, with a note. Option 2, work out the height from area / length, was rejected: it invents a height nobody typed. Option 3, always follow the condition, was rejected: 12 ft walls drop to 300 SF at the next change. **Confirm before shipping.**
-- **A, report wording** (you): reports say "wall" / "condition"; files keep "override" / "condition".
-- **A, agent units** (who decided is not recorded): `computed` and `height_ft` stay in feet; the readout text follows the project's units.
-- **A, recalibration** (you): always re-price from geometry; speed measured (see Verification).
-- **A, doubled imported scales** (you, option a): leave saved projects as they are and document it. Flagging them on load was rejected: a correct 1:100 is exactly twice 1:50, so good sheets would be flagged too. Correcting them on load was rejected: loading must not move a stored quantity.
-- **B, array and base selected together** (you): drop the base, keep the array's move, so a rotation turns the pattern as one piece. Chains drop every base below a selected array (Claude, matched your expectation). `copy=True` keeps both (Claude, confirmed by you). Scale keeps the base, on evidence: dropping it loses the resize (confirmed by you).
-- **B, zero and negative counts** (you): any polar, ortho or circular count of 0 or below derives no copies, `Count` 0. **This differs from upstream FreeCAD on purpose.** Upstream returns the base alone (`Count` 1) for polar 0 and circular 0. The spec says "an array that derives no elements has derived an answer", so 0 copies is 0. Treating negatives as 0 keeps −1 and 0 consistent; refusing them on entry would reject values already in saved files. `Symmetry` below 1 still reads as 1, as upstream. **Confirm with the product owner.**
+- **A, wall height rule** (me): `height_source: "override"` uses `height_ft` exactly, 0 included; anything else follows the condition. Alternative: any `height_ft` is an override, which cannot tell a cleared wall from a 0 ft wall.
+- **A, older files (A10)** (me, option 1 of 3): read each wall the way the build that wrote it priced it. No marker and `height_ft` > 0 means an override; 0 or no `height_ft` means it follows the condition. A stale area is kept, with a note. Option 2, work out the height from area / length, was rejected: it invents a height nobody typed. Option 3, always follow the condition, was rejected: 12 ft walls drop to 300 SF at the next change. **Confirm before shipping.**
+- **A, report wording** (me): reports say "wall" / "condition"; files keep "override" / "condition".
+- **A, agent units** (Claude proposed; I accepted): `computed` and `height_ft` stay in feet; the readout text follows the project's units.
+- **A, recalibration** (me): always re-price from geometry; speed measured (see Verification).
+- **A, doubled imported scales** (me, option a): leave saved projects as they are and document it. Flagging them on load was rejected: a correct 1:100 is exactly twice 1:50, so good sheets would be flagged too. Correcting them on load was rejected: loading must not move a stored quantity.
+- **B, array and base selected together** (me): drop the base, keep the array's move, so a rotation turns the pattern as one piece. Chains drop every base below a selected array (Claude, matched my expectation). `copy=True` keeps both (Claude, confirmed by me). Scale keeps the base, on evidence: dropping it loses the resize (confirmed by me).
+- **B, zero and negative counts** (me): any polar, ortho or circular count of 0 or below derives no copies, `Count` 0. **This differs from upstream FreeCAD on purpose.** Upstream returns the base alone (`Count` 1) for polar 0 and circular 0. The spec says "an array that derives no elements has derived an answer", so 0 copies is 0. Treating negatives as 0 keeps −1 and 0 consistent; refusing them on entry would reject values already in saved files. `Symmetry` below 1 still reads as 1, as upstream. **Confirm with the product owner.**
 - **B, circular 1 circle** (Claude's reading, to confirm): "The 'Base' object counts as one circle", so 1 circle is the base alone and 0 circles is nothing.
-- **B, pending changes after cancel** (you): fix the cause in the array's rebuild check (B8), not by clearing the list on cancel, which would fix only the preview path.
-- **B10, circular frame** (you, option 1; Claude recommended it): copies turn about `Center` and `Axis` in world coordinates, as upstream does. Rejected: (2) rings at exactly k x radius about `Center` wherever the base is, a product change; (3) `Center` as an offset from the base, which nothing in the code or upstream supports. This moves the demo scene's rings (see Regressions considered).
+- **B, pending changes after cancel** (me): fix the cause in the array's rebuild check (B8), not by clearing the list on cancel, which would fix only the preview path.
+- **B10, circular frame** (me, option 1; Claude recommended it): copies turn about `Center` and `Axis` in world coordinates, as upstream does. Rejected: (2) rings at exactly k x radius about `Center` wherever the base is, a product change; (3) `Center` as an offset from the base, which nothing in the code or upstream supports. This moves the demo scene's rings (see Regressions considered).
 
 
 
@@ -342,7 +343,7 @@ Decided where the spec was silent. Who decided is in brackets.
 | Older files load without their numbers moving | Moderate | Holds for every record the half-built build could write that we listed. Own-height walls with a stale area get no note. |
 | Recalibration and imported scales are correct | High | Checked against hand calculations and a fresh pricing for every role. Old projects with a doubled scale are not corrected. |
 | Preview: one transform, exact commit, one undo step, exact cancel | High | Exact comparisons, no tolerance. The cancel tests were shown to catch the old code. |
-| Arrays rebuild whenever their inputs need it | Moderate | Tested for move, reshape, abort, undo, frozen recompute and reopen. Real FreeCAD's undo was not checked. B16 may cause extra rebuilds. |
+| Arrays rebuild whenever their inputs need it | Moderate | Tested for move, reshape, abort, undo, frozen recompute and reopen. Real FreeCAD's undo was not checked. The rest of B16 may cause extra rebuilds. |
 | Zero/negative counts give 0 copies | High that the code does it; the rule itself needs product sign-off | Differs from upstream on purpose. |
 | Circular arrays follow the world rule | High | Tested with an off-axis base, an off-origin centre, a turned base and an X axis, and against a polar array. Checked against upstream source, not against a running FreeCAD. |
 
@@ -364,7 +365,9 @@ I used Claude Code (in VS Code) for most of the hands-on work, and Claude in a s
 - I made the product calls myself: the wall-height rule, how to read older files, 0 and negative array counts meaning no copies (different from upstream), and dropping the base when an array and its base are both selected.
 - **One mistake of mine it caught:** my test spec for B10 assumed circular rings always sit at k x the radius from the centre. Its scratch check showed upstream FreeCAD doesn't work that way. I corrected the spec before any test was written.
 
-**What I verified independently.** Every fix started from a test that failed for the right reason, with before and after numbers in the worklog. Expected values in the tests were worked out by hand or by a second method (geometry, placement products), not read back from the code. I re-ran both suites after every change and checked that each commit actually contained what its message said. That check is how I caught e91fb46, which was mislabelled.
+**What I verified independently.** Every code fix started from a test that failed for the right reason (B4's tests passed on arrival because B3 had already fixed it; they were mutation-checked instead), with before and after numbers in the worklog. Expected values in the tests were worked out by hand or by a second method (geometry, placement products), not read back from the code. I re-ran both suites after every change and checked that each commit actually contained what its message said. The mislabelled commit e91fb46 was caught when this handoff was checked against the code; the real fix is f9f8b00.
+
+This handoff was drafted with Claude from WORKLOG.md and the git history; I reviewed and edited it, and checked its claims against the worklog and tests.
 
 
 ## Anything else
