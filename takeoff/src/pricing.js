@@ -10,6 +10,7 @@
 
 import { ringMetrics, runLength, ringWithVoidsMetrics, toPixels } from "./geometry.js";
 import { numOrNull } from "./num.js";
+import { areaVal, areaUnit, lenVal, lenUnit, heightVal, heightUnit } from "./units.js";
 
 /**
  * The vertical legs a linear run carries: rise and drop, in feet.
@@ -51,6 +52,21 @@ export function wallHeightFt(shape, cond) {
   }
   const dflt = numOrNull(cond?.height_ft);
   return dflt != null && dflt >= 0 ? dflt : 0;
+}
+
+/**
+ * The height a wall is priced at AND where it came from: "wall" (its own,
+ * `height_source: "override"`) or "condition". Every surface that reports a
+ * wall's height reads it from here, so a report can never quote one height
+ * beside an area priced at another.
+ *
+ * @returns {{ height_ft: number, source: "wall" | "condition" }}
+ */
+export function wallHeightUsed(shape, cond) {
+  return {
+    height_ft: wallHeightFt(shape, cond),
+    source: shape?.height_source === "override" ? "wall" : "condition",
+  };
 }
 
 /**
@@ -129,26 +145,31 @@ export function needsMetrics(shape) {
 /**
  * A one-line human description of what a shape measures -- the canvas readout
  * and the agent API's `describe` both render from this, so the two can never
- * quote different numbers.
+ * quote different numbers. `fmt.units` ("imperial" | "metric") picks the
+ * display units; every number in one line is in the same system.
  */
 export function describeShape(shape, cond, fmt = {}) {
   const tag = cond?.finish_tag || "(untagged)";
   const c = shape.computed || {};
+  const units = fmt.units === "metric" ? "metric" : "imperial";
+  const A = areaUnit(units);
+  const L = lenUnit(units);
   const n2 = fmt.n2 || ((v) => (Number(v) || 0).toFixed(2));
-  const area = n2(c.area_sf || 0);
-  const lf = n2(c.perimeter_lf || 0);
+  const area = n2(areaVal(Number(c.area_sf) || 0, units));
+  const lf = n2(lenVal(Number(c.perimeter_lf) || 0, units));
   switch (shape.measure_role) {
     case "count":
       return `${tag} - ${c.count || 1} EA`;
     case "deduct":
-      return `${tag} - -${area} SF deduct`;
+      return `${tag} - -${area} ${A} deduct`;
     case "surface_area": {
-      const h = (numOrNull(shape.height_ft) ?? Number(cond?.height_ft)) || 0;
-      return `${tag} - ${area} SF wall (${lf} LF x ${n2(h)} ft)`;
+      const { height_ft, source } = wallHeightUsed(shape, cond);
+      const h = n2(heightVal(height_ft, units));
+      return `${tag} - ${area} ${A} wall (${lf} ${L} x ${h} ${heightUnit(units)}, height from ${source})`;
     }
     case "linear":
-      return `${tag} - ${lf} LF${Number(c.area_sf) > 0 ? ` - ${area} SF border` : ""}`;
+      return `${tag} - ${lf} ${L}${Number(c.area_sf) > 0 ? ` - ${area} ${A} border` : ""}`;
     default:
-      return `${tag} - ${area} SF`;
+      return `${tag} - ${area} ${A}`;
   }
 }

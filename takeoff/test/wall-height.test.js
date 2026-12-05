@@ -382,3 +382,122 @@ test("reassigning a wall to another condition keeps its own height", () => {
   assert.equal(zero.height_source, "override");
   assert.equal(zero.computed.area_sf, 0, "its own 0 ft, not the new condition's 14 ft");
 });
+
+// ---------------------------------------------------------------------------
+// Reporting (Finding 8). Every surface that reports a wall quotes the height
+// the wall was actually priced at, and where it came from: "wall" (its own)
+// or "condition". Height x length must equal the area the same surface shows.
+// ---------------------------------------------------------------------------
+
+import { describeShape } from "../src/pricing.js";
+import { measurementBreakdown } from "../src/rollup.js";
+import { wallScheduleToCsv } from "../src/exportCsv.js";
+
+// three 30 LF walls on a 9 ft condition: own 12 ft, own 0 ft, following
+const reportedWalls = (units = "imperial") => {
+  const s = new Session({
+    units,
+    sheets: [{ sheet_id: "A101", dims: { w: 1000, h: 1000 }, feet_per_px: 0.1 }],
+    conditions: [{ id: "c-wall", finish_tag: "P-2", height_ft: 9 }],
+    shapes: [],
+  });
+  const add = (label, height_ft) => s.commit_measurement({
+    sheet_id: "A101", condition_id: "c-wall", measure_role: "surface_area", label,
+    verts_norm: [[0.1, 0.1], [0.4, 0.1]], ...(height_ft !== undefined ? { height_ft } : {}),
+  }).id;
+  const ids = { twelve: add("twelve", 12), zero: add("zero", 0), follows: add("follows") };
+  return { s, ids };
+};
+// label -> [height, source, area] each surface must show, in feet
+const expected = {
+  twelve: [12, "wall", 360],
+  zero: [0, "wall", 0],
+  follows: [9, "condition", 270],
+};
+const close = (a, b, tol, msg) => assert.ok(Math.abs(a - b) <= tol, `${msg}: ${a} vs ${b}`);
+
+test("the readout text quotes the height used, where it came from, and height x length = area", () => {
+  const { s, ids } = reportedWalls();
+  const cond = s.condition("c-wall");
+  for (const [label, [h, src, area]] of Object.entries(expected)) {
+    const text = describeShape(s.shape(ids[label]), cond);
+    const m = text.match(/([\d.]+) SF wall \(([\d.]+) LF x ([\d.]+) ft, height from (\w+)\)/);
+    assert.ok(m, `${label}: readout not in the expected form: ${text}`);
+    const [, A, L, H, from] = m;
+    assert.equal(Number(H), h, `${label}: readout height`);
+    assert.equal(from, src, `${label}: readout source`);
+    assert.equal(Number(A), area, `${label}: readout area`);
+    close(Number(L) * Number(H), Number(A), 0.01, `${label}: readout L x H vs area`);
+  }
+});
+
+test("the line-by-line breakdown quotes the height used and where it came from", () => {
+  const { s, ids } = reportedWalls();
+  const rows = measurementBreakdown(s.shapes, "c-wall", s.condition("c-wall"));
+  for (const [label, [h, src, area]] of Object.entries(expected)) {
+    const r = rows.find((x) => x.id === ids[label]);
+    assert.equal(r.h, h, `${label}: breakdown height`);
+    assert.equal(r.source, src, `${label}: breakdown source`);
+    assert.equal(r.sf, area, `${label}: breakdown area`);
+    close(r.lf * r.h, r.sf, 0.01, `${label}: breakdown L x H vs area`);
+  }
+});
+
+const csvRows = (text) => {
+  const [head, ...rows] = text.split("\n").map((l) => l.split(","));
+  return rows.map((r) => Object.fromEntries(head.map((k, i) => [k, r[i]])));
+};
+
+test("the CSV wall schedule quotes the height used and its source; a 0 ft wall shows 0, not 9", () => {
+  const { s } = reportedWalls();
+  const rows = csvRows(wallScheduleToCsv(s.shapes, s.conditions));
+  for (const [label, [h, src, area]] of Object.entries(expected)) {
+    const r = rows.find((x) => x.Label === label);
+    assert.equal(Number(r["Height ft"]), h, `${label}: CSV height`);
+    assert.equal(r["Height source"], src, `${label}: CSV source`);
+    assert.equal(Number(r["Wall SF"]), area, `${label}: CSV area`);
+    close(Number(r["Length LF"]) * Number(r["Height ft"]), Number(r["Wall SF"]), 0.01, `${label}: CSV L x H vs area`);
+  }
+});
+
+test("the CSV wall schedule keeps its existing columns first and in order", () => {
+  const { s } = reportedWalls();
+  const head = wallScheduleToCsv(s.shapes, s.conditions).split("\n")[0].split(",");
+  assert.deepEqual(head.slice(0, 6), ["Sheet", "Finish", "Label", "Length LF", "Height ft", "Wall SF"]);
+});
+
+test("the agent's list_measurements quotes the height used and where it came from", () => {
+  const { s, ids } = reportedWalls();
+  const rows = s.list_measurements({ sheet_id: "A101" });
+  for (const [label, [h, src, area]] of Object.entries(expected)) {
+    const r = rows.find((x) => x.id === ids[label]);
+    assert.equal(r.height_ft, h, `${label}: api height`);
+    assert.equal(r.height_source, src, `${label}: api source`);
+    assert.equal(r.computed.area_sf, area, `${label}: api area`);
+    close(r.computed.perimeter_lf * r.height_ft, r.computed.area_sf, 0.01, `${label}: api L x H vs area`);
+    assert.match(r.describe, new RegExp(`x ${h.toFixed(2)} ft, height from ${src}`), `${label}: api describe`);
+  }
+});
+
+test("in metric, the CSV and the readout quote length, height and area all in metres", () => {
+  const { s, ids } = reportedWalls("metric");
+  const M = 0.3048;
+  // CSV
+  const rows = csvRows(wallScheduleToCsv(s.shapes, s.conditions, { units: "metric" }));
+  for (const [label, [h, src]] of Object.entries(expected)) {
+    const r = rows.find((x) => x.Label === label);
+    close(Number(r["Height m"]), h * M, 0.005, `${label}: CSV metric height`);
+    assert.equal(r["Height source"], src);
+    close(Number(r["Length m"]) * Number(r["Height m"]), Number(r["Wall m2"]), 0.05, `${label}: CSV metric L x H vs area`);
+  }
+  // readout, as the agent sees it in a metric project
+  for (const [label, [h, src]] of Object.entries(expected)) {
+    const text = s.list_measurements({ sheet_id: "A101" }).find((x) => x.id === ids[label]).describe;
+    const m = text.match(/([\d.]+) m2 wall \(([\d.]+) m x ([\d.]+) m, height from (\w+)\)/);
+    assert.ok(m, `${label}: metric readout not in metres: ${text}`);
+    const [, A, L, H, from] = m;
+    close(Number(H), h * M, 0.005, `${label}: metric readout height`);
+    assert.equal(from, src);
+    close(Number(L) * Number(H), Number(A), 0.05, `${label}: metric readout L x H vs area`);
+  }
+});
