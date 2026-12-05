@@ -33,11 +33,23 @@ export function repriceSheet(shapes, dims, feetPerPx, conditions) {
 
     // A deduct that was reconciled into a parent carries the parent's frozen
     // pre-cut snapshot, so deleting the deduct can put the parent back. That
-    // snapshot holds quantities too.
+    // snapshot holds quantities too, priced at the old scale: re-price it from
+    // its own frozen geometry, as the parent would be priced if it were uncut.
     const prevSnap = shape.origin?.parent_prev;
     const parent = prevSnap && byId.get(shape.cuts_shape_id);
     if (prevSnap && parent) {
-      next.origin = { ...shape.origin, parent_prev: { ...prevSnap } };
+      const uncut = {
+        ...parent,
+        verts_norm: prevSnap.verts_norm,
+        verts_norm_voids: prevSnap.verts_norm_voids,
+      };
+      next.origin = {
+        ...shape.origin,
+        parent_prev: {
+          ...prevSnap,
+          computed: priceShape(uncut, dims, feetPerPx, conds.get(parent.condition_id)),
+        },
+      };
     }
     return next;
   });

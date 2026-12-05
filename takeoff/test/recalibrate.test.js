@@ -162,3 +162,67 @@ test("recalibrating there and back gives the original numbers, for every role", 
     assert.deepEqual(sess.shape(s.id).computed, s.computed, `set_sheet_scale: ${s.id}`);
   }
 });
+
+// ---------------------------------------------------------------------------
+// Finding 5. A cut-out (a deduct reconciled into its parent floor as a void)
+// carries the parent's pre-cut snapshot so deleting it can put the parent
+// back. That snapshot holds quantities, and quantities are priced against the
+// sheet's scale: after a recalibration, deleting the cut-out must restore the
+// parent as the uncut floor is worth at the NEW scale.
+// ---------------------------------------------------------------------------
+
+import { deleteCutout } from "../src/editing.js";
+
+// 0.2 x 0.2 of a 1000 px sheet: 20 x 20 ft at 0.1 ft/px (400 SF), 40 x 40 ft at 0.2 (1600 SF)
+const uncutRing = [[0, 0], [0.2, 0], [0.2, 0.2], [0, 0.2]];
+const voidRing = [[0.05, 0.05], [0.1, 0.05], [0.1, 0.1], [0.05, 0.1]];
+const fresh = (fpp) => priceShape(
+  { measure_role: "floor_area", verts_norm: uncutRing }, dims, fpp, roleConds[0]);
+
+const cutPair = () => {
+  const parent = at({ ...base, id: "p", condition_id: "c-floor", measure_role: "floor_area",
+    verts_norm: uncutRing, verts_norm_voids: [voidRing] }, 0.1);
+  const cut = at({ ...base, id: "d", condition_id: "c-floor", measure_role: "deduct",
+    verts_norm: voidRing, cuts_shape_id: "p",
+    origin: { method: "cutout_v1", cuts_shape_id: "p",
+      parent_prev: { verts_norm: uncutRing, verts_norm_voids: undefined, computed: fresh(0.1) } } }, 0.1);
+  return [parent, cut];
+};
+
+const restoredParent = (shapes) => {
+  const { shapes: out, restored } = deleteCutout(shapes, "d");
+  assert.equal(restored, "p");
+  return out.find((s) => s.id === "p");
+};
+
+test("deleting a cut-out after a recalibration restores the uncut floor at the new scale", () => {
+  const pair = cutPair();
+  assert.equal(pair[0].computed.area_sf, 375, "cut parent at 0.1: 400 SF less a 25 SF void");
+
+  const p = restoredParent(repriceSheet(pair, dims, 0.2, roleConds));
+  assert.deepEqual(p.computed, fresh(0.2));
+  assert.equal(p.computed.area_sf, 1600, "not the 400 SF it was worth at the old scale");
+  assert.deepEqual(p.verts_norm, uncutRing);
+  assert.equal(p.verts_norm_voids, undefined);
+});
+
+test("the same, when the agent recalibrates the sheet", () => {
+  const s = new Session({ sheets: [{ sheet_id: "A101", dims, feet_per_px: 0.1 }], conditions: roleConds, shapes: cutPair() });
+  s.set_sheet_scale({ sheet_id: "A101", calibrate: { feet: 200, pixels: 1000 } }); // 0.2 ft/px
+  assert.equal(restoredParent(s.shapes).computed.area_sf, 1600);
+});
+
+test("deleting a cut-out with no recalibration restores the parent exactly", () => {
+  const p = restoredParent(cutPair());
+  assert.deepEqual(p.computed, fresh(0.1));
+  assert.equal(p.computed.area_sf, 400);
+  assert.deepEqual(p.verts_norm, uncutRing);
+  assert.equal(p.verts_norm_voids, undefined);
+});
+
+test("recalibrating twice, then deleting a cut-out, restores the uncut floor at the final scale", () => {
+  const twice = repriceSheet(repriceSheet(cutPair(), dims, 0.2, roleConds), dims, 0.05, roleConds);
+  const p = restoredParent(twice);
+  assert.deepEqual(p.computed, fresh(0.05));
+  assert.equal(p.computed.area_sf, 100, "10 x 10 ft at 0.05 ft/px");
+});
