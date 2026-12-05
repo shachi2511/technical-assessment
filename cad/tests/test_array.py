@@ -116,6 +116,104 @@ class TestPolarArray(unittest.TestCase):
         self.assertEqual(len(pls), 4)
 
 
+class TestDerivedStateFollowsTheBase(unittest.TestCase):
+    """Spec: Count and PlacementList are derived; after ANY recompute they must
+    describe the shape the array is actually showing. A change to the array's
+    own placement alone may skip the rebuild (nothing derived depends on it),
+    but only when nothing the array is derived from has changed as well."""
+
+    def setUp(self):
+        self.doc = App.newDocument("derived")
+        App.ActiveDocument = self.doc
+        self.base = make_rectangle(4, 4, doc=self.doc)
+        self.arr = make_ortho_array(self.base, v_x=App.Vector(50, 0, 0),
+                                    n_x=2, n_y=1, n_z=1, doc=self.doc)
+        self.builds = 0
+        proxy = self.arr.Proxy
+        real = proxy.buildShape
+
+        def counting(*args, **kwargs):
+            self.builds += 1
+            return real(*args, **kwargs)
+        proxy.buildShape = counting
+
+    def _derived_z(self):
+        return [round(p.Base.z, 9) for p in self.arr.PlacementList]
+
+    def _shown(self):
+        """World position of each copy's first corner, as the shape shows it."""
+        sh = self.arr.Shape
+        return [tuple(round(c, 9) for c in sh.Placement.multVec(ch.Points[0]))
+                for ch in sh.Children]
+
+    def _raise_the_base_for_real(self):
+        self.base.Placement = App.Placement(App.Vector(0, 0, 9), App.Rotation())
+        self.doc.recompute()
+
+    def test_array_and_base_moved_before_one_recompute_shows_both_moves(self):
+        self.arr.Placement = App.Placement(App.Vector(100, 0, 0), App.Rotation())
+        self.base.Placement = App.Placement(App.Vector(0, 0, 9), App.Rotation())
+        self.doc.recompute()
+        self.assertEqual(self._derived_z(), [9.0, 9.0])
+        self.assertEqual(self._shown(), [(100.0, 0.0, 9.0), (150.0, 0.0, 9.0)])
+        self.assertEqual(self.arr.Count, 2)
+
+    def test_array_moved_and_base_reshaped_before_one_recompute_shows_the_new_shape(self):
+        self.arr.Placement = App.Placement(App.Vector(100, 0, 0), App.Rotation())
+        self.base.Points = [App.Vector(0, 0, 0), App.Vector(8, 0, 0),
+                            App.Vector(8, 8, 0), App.Vector(0, 8, 0)]
+        self.doc.recompute()
+        self.assertAlmostEqual(self.arr.Shape.Area, 2 * 64, places=9)
+
+    def test_after_an_aborted_array_move_a_base_move_still_rebuilds_the_array(self):
+        self.doc.openTransaction("move the array")
+        self.arr.Placement = App.Placement(App.Vector(100, 0, 0), App.Rotation())
+        self.doc.abortTransaction()
+        self._raise_the_base_for_real()
+        self.assertEqual(self._derived_z(), [9.0, 9.0])
+        self.assertEqual(self._shown(), [(0.0, 0.0, 9.0), (50.0, 0.0, 9.0)])
+
+    def test_after_an_undone_array_move_a_base_move_still_rebuilds_the_array(self):
+        self.doc.openTransaction("move the array")
+        self.arr.Placement = App.Placement(App.Vector(100, 0, 0), App.Rotation())
+        self.doc.commitTransaction()
+        self.assertTrue(self.doc.undo())
+        self._raise_the_base_for_real()
+        self.assertEqual(self._derived_z(), [9.0, 9.0])
+        self.assertEqual(self._shown(), [(0.0, 0.0, 9.0), (50.0, 0.0, 9.0)])
+
+    def test_after_a_preview_cancelled_with_recomputes_frozen_a_base_move_still_rebuilds(self):
+        from draftfunctions.preview import begin_preview
+        s = begin_preview(self.arr)
+        self.doc.RecomputesFrozen = True
+        s.move(App.Vector(100, 0, 0))
+        s.cancel()
+        self.doc.RecomputesFrozen = False
+        self._raise_the_base_for_real()
+        self.assertEqual(self._derived_z(), [9.0, 9.0])
+        self.assertEqual(self._shown(), [(0.0, 0.0, 9.0), (50.0, 0.0, 9.0)])
+
+    def test_moving_only_the_array_still_skips_the_rebuild(self):
+        self.doc.recompute()
+        self.builds = 0
+        before = (self.arr.Count, [(tuple(p.Base), p.Rotation.Q) for p in self.arr.PlacementList])
+        self.arr.Placement = App.Placement(App.Vector(100, 0, 0), App.Rotation())
+        self.doc.recompute()
+        self.assertEqual(self.builds, 0)
+        self.assertEqual((self.arr.Count,
+                          [(tuple(p.Base), p.Rotation.Q) for p in self.arr.PlacementList]),
+                         before)
+        # the shape still shows the move: it is placed by the array's placement
+        self.assertEqual(self._shown(), [(100.0, 0.0, 0.0), (150.0, 0.0, 0.0)])
+
+    def test_a_parameter_change_still_rebuilds(self):
+        self.builds = 0
+        self.arr.NumberX = 3
+        self.doc.recompute()
+        self.assertEqual(self.builds, 1)
+        self.assertEqual(self.arr.Count, 3)
+
+
 class TestCircularArray(unittest.TestCase):
     def setUp(self):
         self.doc = App.newDocument("test")

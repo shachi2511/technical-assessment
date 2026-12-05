@@ -159,13 +159,13 @@ Ordered as the human set it: first the owed preview feature, then the array's de
    - Base previewed up 9, then cancelled: the base is back at z = 0, but its array still lists its copies at z = 9. They correct only at some later recompute (the document's rebuild of changed objects).
    - Array previewed, then cancelled: the array keeps `Placement` in `props_changed`. Its base is then moved up 9 and the document recomputed. The array stays at z = 0; it should be at 9. The array skips the rebuild (see Finding 8).
    - `cancel` restores placements but does not recompute, and does not clear `props_changed`. Confirmed.
-   - **Fixed** by the Finding 3 change (commit 9ecf081); pinned by tests (see Finding 4 below). One case remains, with recomputes frozen (see Unresolved).
+   - **Fixed** by the Finding 3 change (commit 9ecf081); pinned by tests (see Finding 4 below). The remaining case, with recomputes frozen, was fixed by Finding 8.
 5. **A single group behaves differently from a list holding that group.** Previewing a move of 5 on a group given alone moves nothing: the group's child stays at z = 0. Given as `[group]`, the child moves to 5. Only the list path expands groups into their contents. Confirmed. **Fixed** (see Finding 5 below).
    - Checked and correct, so not findings: a cancelled session leaves the undo stack empty. A 0° rotation commits as the identity placement (unchanged) with one undo step.
 6. **An array changed to zero copies keeps showing its old copies.** An ortho array (a grid of copies) is 2 x 1 x 1; its 3 x 2 x 1 version holds 6 copies. Setting `NumberX` to 0 still shows `Count` 6, 6 placements and 6 copies; it should show 0. `buildShape` in `draftlink.py` writes nothing when the derived list is empty. Confirmed.
    - A polar array (copies around a centre) with `NumberPolar` 0 gives `Count` 1, the base alone. Decided: it should give 0 (see Decisions). Upstream FreeCAD (the original open-source code this is taken from) returns 1.
-7. **An array moved in the same recompute as its base ignores the base's move.** The base moves up 9 and the array moves right 100, then the document recomputes. `PlacementList` stays at z = 0 and the copies show at (100,0,0) and (150,0,0). They should be at (100,0,9) and (150,0,9). Moving the base alone works (z = 9). `Array.execute` skips the rebuild whenever only its own `Placement` changed. It does not notice that its base changed too. Confirmed.
-8. **After an abort or an undo, an array ignores its base's next move.** The array is moved inside a transaction, which is then aborted (or committed and undone). The array keeps `props_changed = ['Placement']`. The base is then moved up 9 and the document recomputed: the array stays at z = 0; it should be at 9. Undo restores properties but not the state the object's Python handler keeps. That handler is called the proxy; it is not copied into the snapshot. Wires keep the same leftover, but nothing upstream triggers their rebuild, so no wrong number was seen for them. Confirmed.
+7. **An array moved in the same recompute as its base ignores the base's move.** The base moves up 9 and the array moves right 100, then the document recomputes. `PlacementList` stays at z = 0 and the copies show at (100,0,0) and (150,0,0). They should be at (100,0,9) and (150,0,9). Moving the base alone works (z = 9). `Array.execute` skips the rebuild whenever only its own `Placement` changed. It does not notice that its base changed too. Confirmed. **Fixed** (see Finding 7 below).
+8. **After an abort or an undo, an array ignores its base's next move.** The array is moved inside a transaction, which is then aborted (or committed and undone). The array keeps `props_changed = ['Placement']`. The base is then moved up 9 and the document recomputed: the array stays at z = 0; it should be at 9. Undo restores properties but not the state the object's Python handler keeps. That handler is called the proxy; it is not copied into the snapshot. Wires keep the same leftover, but nothing upstream triggers their rebuild, so no wrong number was seen for them. Confirmed. **Fixed** (see Finding 8 below).
 9. **Reopening a file does not clear `props_changed` for an array.** `Array.onDocumentRestored` returns early without calling the base class, which is what clears the list. `base.py` says every path must call it. The likely effect is the same as Finding 8 after a reopen. Upstream FreeCAD calls the base class first, before the early return. Suspected from reading; not run.
 10. **A circular array is wrong when its base is away from the origin or turned.** A circular array places copies in rings around a centre. Test: centre at the origin, one ring at radius 50, 4 copies.
     - Base at (100,0,0): the copies sit at 50 and at 132.3 from the axis; all should sit at 50.
@@ -174,7 +174,7 @@ Ordered as the human set it: first the owed preview feature, then the array's de
     - `circ_placements` turns each copy in its own frame. It converts the centre to that frame using only the ring offset: it leaves out the base's position, and the axis is not converted. Confirmed.
     - Rule for the "should" numbers, now justified (see Decisions): the base is shifted by the ring radius, then turned about the world centre and axis. That is what upstream FreeCAD does.
 11. **A polar array of one copy over less than 360° crashes.** `NumberPolar` 1 with an angle of 180 raises "float division by zero" when the array is created. It also raises when an existing array is changed from 3 to 1. It should give `Count` 1, the base alone. The step angle is `angle / (number - 1)`. Upstream FreeCAD returns early when the number is 1 or less. Confirmed.
-12. **Moving an array together with its base moves the array twice.** `move([array, base], 10 in X)` first shows the copies moved by 10. Finding 7 hides the double move: the rebuild is skipped. At the next full rebuild (any parameter change), the copies jump to a move of 20: (20,0,0) and (70,0,0). They should be at (10,0,0) and (60,0,0). Confirmed.
+12. **Moving an array together with its base moves the array twice.** `move([array, base], 10 in X)` first shows the copies moved by 10. Finding 7 hides the double move: the rebuild is skipped. At the next full rebuild (any parameter change), the copies jump to a move of 20: (20,0,0) and (70,0,0). They should be at (10,0,0) and (60,0,0). Confirmed. Since the Findings 7+8 fix, the double move shows at once: (20,0,0) and (70,0,0) right after the move.
     - Decided: drop the base when its array is also selected (see Decisions).
 13. **Selection filtering does not do what its description says; two helpers are unused.** `filter_objects` in `utils.py` only removes duplicates. It ignores its `copy` argument and does not drop array copies or bases as its description says. `is_modification_allowed` and `dependents_of` are defined but nothing calls them. Needs confirming: what should be filtered is tied to Finding 12's decision.
 
@@ -280,7 +280,7 @@ Ordered as the human set it: first the owed preview feature, then the array's de
 - **Root cause:** The old cancel rebuilt the pre-session state by writing placements back. That fixed only the objects it wrote to. The arrays built on them kept the preview's copies until a recompute. Each write was also recorded as a pending change, and the array's rebuild check reads a pending `Placement` alone as "no rebuild needed" (see Finding 8).
 - **Fix:** No code change in this step. Fixed by the Finding 3 change (commit 9ecf081): cancel aborts the session's transaction. That restores every property from the snapshot taken at open, downstream objects included. It does not notify the objects' Python handlers, so nothing is recorded as pending. The planned explicit clear of `props_changed` was **not** added, as the human asked: no test needs it.
 - **What would make the clear necessary:**
-  - A pending change made after the session's last recompute. Today that happens when recomputes are frozen during a session (see Unresolved); the throwaway script showed it.
+  - A pending change made after the session's last recompute. Recomputes frozen during a session did this; the throwaway script showed it. Since Finding 8, such a leftover can no longer block a rebuild.
   - Also if the stand-in's undo and abort were changed to notify the objects' handlers when they restore a property, as a fix for Finding 8 might do. Not checked against real FreeCAD.
 - **Alternatives considered:** Add the clear anyway as a safeguard. Rejected by the human: code with no failing test to justify it.
 - **Tests added:** `TestCancelRestoresTheDocumentExactly`:
@@ -292,6 +292,49 @@ Ordered as the human set it: first the owed preview feature, then the array's de
 - **Regressions checked:** Full suite: 98 of 98 pass. No code changed in this step.
 - **Shares a cause with:** Finding 3 (fixed by it); Finding 8 (the pending-change check that the old cancel tripped).
 - **Commit:** (human fills in; tests only)
+
+### Finding 7: An array moved in the same recompute as its base ignored the base's move
+- **Behaviour:** The array (2 copies, 50 apart) was moved right 100 and its base moved up 9, then the document recomputed.
+  - The copies showed at (100,0,0) and (150,0,0); they should be at (100,0,9) and (150,0,9). `PlacementList` stayed at z = 0.
+  - In the same way, an array moved while its base's outline was enlarged from 4 x 4 to 8 x 8 kept showing an area of 32; it should be 128.
+- **How found:** Reading `Array.execute` in `array.py`; confirmed by throwaway script (see the findings list).
+- **How confirmed:** `tests/test_array.py`, class `TestDerivedStateFollowsTheBase`. Before the fix, "array and base moved before one recompute shows both moves" and "array moved and base reshaped before one recompute shows the new shape" failed with the numbers above. After the fix both pass.
+- **Root cause:** The array skips its rebuild when its own `Placement` is the only change it has recorded. The shortcut assumed that the array's own changes are the only reason it gets rebuilt. It is also rebuilt when its base changes, and that change is never recorded on the array.
+- **Fix:** `array.py` only.
+  - `Array.execute` now works out its placements first. These are cheap; no shapes are copied. That code moved into its own `derive_placements`, unchanged.
+  - The shortcut is taken only when the stored result is still exactly what the inputs give. The new `shows` checks three things: `Count` and every stored placement equal the derived ones, with no tolerance, and the first stamped copy has the base's current geometry.
+  - Otherwise the array rebuilds.
+  - Every copy is the base's shape at one placement, so checking the first copy is enough.
+- **Alternatives considered:**
+  - (a) Let the kernel tell the array that a dependency changed. Upstream FreeCAD uses a "link touched" signal; the stand-in has none. Rejected: it would change `FreeCAD.py`, and the human preferred a fix in `array.py`.
+  - (b) Remember on the array's Python handler what the base looked like at the last build. Rejected: undo and abort do not restore that handler. After an undo the memory would describe a state the document no longer holds, and the shortcut could wrongly skip.
+  - (c) Drop the shortcut. Rejected: the human asked to keep it, and a test pins it.
+- **Tests added:** `TestDerivedStateFollowsTheBase`:
+  - "array and base moved before one recompute shows both moves": `PlacementList` at z = 9, copies at (100,0,9) and (150,0,9), `Count` 2.
+  - "array moved and base reshaped before one recompute shows the new shape": area 128.
+  - "moving only the array still skips the rebuild": a counter wrapped around `buildShape` stays at 0, `Count` and `PlacementList` are unchanged, and the copies still show at (100,0,0) and (150,0,0). It passed before the fix too; it guards the shortcut.
+  - "a parameter change still rebuilds": one build, `Count` 3.
+- **Regressions checked:**
+  - Full suite: 105 of 105 pass. The demo scene runs, and its counts are as before.
+  - **Expected change:** `move([array, base], 10 in X)` now shows the copies moved by 20 at once: (20,0,0) and (70,0,0). Before, the skipped rebuild hid it until a later rebuild. That is Finding 12, next; it is not worked around here.
+  - **Cost:** the shortcut now derives the placements and compares one copy's points. That is cheaper than a rebuild, but more than before. Not timed.
+  - **Small change:** a polar array whose parameters cannot be derived (Finding 11) now raises on a placement-only move as well. Before, the shortcut skipped it. Such an array cannot be created today, so no test covers it.
+- **Shares a cause with:** Finding 8 (same shortcut).
+- **Commit:** (human fills in; shared with Finding 8)
+
+### Finding 8: After an abort or an undo, an array ignored its base's next move
+- **Behaviour:** The array was moved inside a transaction, which was then aborted, or committed and undone. The base was then moved up 9 and the document recomputed. The array stayed at z = 0; it should be at 9. A preview cancelled while recomputes were frozen gave the same result (moved by 100, cancelled, base up 9: z = 0, should be 9).
+- **How found:** Throwaway script (see the findings list). The frozen-recompute case was found while checking Finding 4.
+- **How confirmed:** `tests/test_array.py`, class `TestDerivedStateFollowsTheBase`. Before the fix, the abort, undo and frozen-recompute tests each failed: z = 0, should be 9. After the fix all pass.
+- **Root cause:** The same shortcut as Finding 7. Abort and undo restore the document's properties, but not the Python handler's list of pending changes. A pending `Placement` therefore outlived the state it described. The next rebuild that the base triggered read it as "only my placement changed".
+- **Fix:** The same change as Finding 7. The shortcut now trusts the stored result, which abort and undo do restore, not the pending list. The leftover entry is still there after an abort or undo (the throwaway script shows `['Placement']`), but it can no longer stop a rebuild the inputs need.
+- **Alternatives considered:**
+  - (a) Clear pending changes on cancel. Rejected by the human: it fixes only the preview path (see Decisions).
+  - (b) Make the stand-in's abort and undo clear or replay each handler's pending list. Rejected: it changes `FreeCAD.py`, and real FreeCAD's undo behaviour here was not checked.
+- **Tests added:** `TestDerivedStateFollowsTheBase`: "after an aborted array move, a base move still rebuilds the array"; "after an undone array move, ..."; "after a preview cancelled with recomputes frozen, a base move still rebuilds". Each checks `PlacementList` at z = 9 and the copies shown at (0,0,9) and (50,0,9).
+- **Regressions checked:** See Finding 7. Not checked: Finding 9 (reopen) probably no longer gives a wrong number, because a leftover is now harmless, but no test covers it. Finding 9 stays open for the missing call to the base class.
+- **Shares a cause with:** Finding 7 (same fix). It also closes the Finding 4 gap with recomputes frozen.
+- **Commit:** (human fills in; shared with Finding 7)
 
 ## Decisions
 
@@ -312,17 +355,17 @@ Ordered as the human set it: first the owed preview feature, then the array's de
   - `AxisReference` supplies the centre and axis from another object's placement, in world coordinates.
   - The local code instead turns each copy in its own frame, after a hand-made frame conversion. A throwaway script showed it matches no single rule: world, centre-as-offset-from-base, or the whole pattern carried by the base placement. It matches the world rule only when the base is not turned about X or Y and sits at the origin.
   - Alternative: treat `Center` as an offset from the base. Rejected: no comment or upstream code supports it, and `polar_placements` does not read it that way.
+- **Assessment B, a pending change left after a frozen-recompute cancel (decided by the human).** Option (b): fix the cause in the array's rebuild check (Findings 7 and 8), so no path can leave a pending `Placement` that blocks a needed rebuild. Done in Finding 8, and pinned by its frozen-recompute test, so the item has left Unresolved. Option (a) rejected: clearing pending changes on cancel fixes only the preview path, and abort, undo and reopen would keep the same hole.
 - **Assessment A, how a wall is cleared.** `clearWallHeight` removes `height_ft`. Alternative: write `null`. Both are distinguishable from 0; removing matches the saved file's "omit when empty" rule.
 
 ## AI suggestions rejected
 
 - **Order of fixes after Finding 1.** Proposed: Finding 2, then Finding 7, then back to the damage order. Human changed it to Finding 2, then 6, then 10, then 7, so that older files are read correctly before copy is fixed, and the load step stops re-pricing zeros first.
 - **Saved projects with a doubled imported scale (Finding 4).** Recommended option (b): flag on load any sheet marked "imported" whose scale is exactly twice a standard 1:R. Human chose (a), leave and document, because the detection gives false positives: a correct 1:100 is exactly twice 1:50. My recommendation had claimed such sheets "can be recognised"; that was wrong.
-- **Assessment B, clearing pending changes on cancel (Finding 4).** The preview design I proposed had cancel always clear `props_changed` on the previewed objects and their dependents, as a safeguard. Human ruled: add it only if a test fails without it. No test failed, so it was not added. A frozen-recompute case that would need it is under Unresolved.
+- **Assessment B, clearing pending changes on cancel (Finding 4).** The preview design I proposed had cancel always clear `props_changed` on the previewed objects and their dependents, as a safeguard. Human ruled: add it only if a test fails without it. No test failed, so it was not added. The frozen-recompute case that would have needed it was fixed at its cause instead (Finding 8).
 
 ## Unresolved
 
-- **Assessment B: with recomputes frozen, a cancelled preview of an array still leaves a pending change.** With `RecomputesFrozen` on during a session, an array was previewed by 100 and cancelled. It kept `['Placement']`. The base was then moved up 9: the copies stayed at z = 0, and should be at 9. Found by throwaway script; no permanent test. Next step: the human decides between (a) clearing pending changes on cancel for the previewed objects and their dependents (`dependents_of`), and (b) fixing the array's rebuild check (Finding 8), which removes the cause for every path. Estimate: 20 min for (a) with a test. (b) is part of Finding 8.
 - **Assessment B: a preview session that is never committed or cancelled keeps the document's transaction open.** Every later session on that document is then refused. A plain `openTransaction` elsewhere would silently replace it. Known from the Finding 3 design; not tested. Next step: decide with the human whether the interactive tool guarantees an end (for example `try/finally`), or whether the session should offer a context manager. Estimate: 20 min.
 - **Assessment B: objects created during an open session are removed by cancel.** Abort restores the document as it was at open. The preview itself creates nothing, so this matters only if other code adds objects mid-session. Known by reading `Document._restore`; not tested. Next step: confirm with the human that a session is modal. Estimate: 5 min.
 

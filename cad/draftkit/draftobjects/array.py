@@ -202,11 +202,51 @@ class Array(DraftLink):
     # -- recompute ---------------------------------------------------------
     def execute(self, obj):
         """Derive the placements and publish the shape."""
-        if self.props_changed_placement_only() or not obj.Base:
+        if not obj.Base:
             self.props_changed_clear()
             return
 
-        pl = obj.Placement
+        pls = self.derive_placements(obj)
+
+        # A change to nothing but the array's own Placement needs no rebuild:
+        # the shape is placed by it when read. That only holds while what is
+        # stored is still what the inputs give. The Base (or the AxisReference)
+        # can change in the same recompute, and a pending "Placement" can be
+        # left over from an abort or undo. Both show up as a stored result that
+        # no longer matches, so the comparison decides, not the pending list.
+        if self.props_changed_placement_only() and self.shows(obj, pls):
+            self.props_changed_clear()
+            return
+
+        self.buildShape(obj, obj.Placement, pls)
+        self.props_changed_clear()
+        return not self.use_link
+
+    def shows(self, obj, pls):
+        """True when the stored Count, PlacementList and shape are exactly
+        what building from `pls` and the Base's current shape would give."""
+        stored = obj.PlacementList
+        if obj.Count != len(pls) or len(stored) != len(pls):
+            return False
+        for have, want in zip(stored, pls):
+            if (tuple(have.Base) != tuple(want.Base)
+                    or tuple(have.Rotation.Q) != tuple(want.Rotation.Q)):
+                return False
+        if not pls:
+            return True
+        base_shape = obj.Base.Shape
+        shown = obj.Shape
+        if base_shape is None or shown is None or not getattr(shown, "Children", None):
+            return False
+        # Every copy is the Base's shape stamped at one placement, so the
+        # first copy tells whether the Base's geometry has changed.
+        probe = base_shape.copy()
+        probe.Placement = pls[0]
+        return ([tuple(v.Point) for v in probe.Vertexes]
+                == [tuple(v.Point) for v in shown.Children[0].Vertexes])
+
+    def derive_placements(self, obj):
+        """The placements the array's parameters give, before its own Placement."""
         axis = obj.Axis
         center = obj.Center
 
@@ -233,10 +273,7 @@ class Array(DraftLink):
             pls = circ_placements(obj.Base.Placement,
                                   obj.RadialDistance, obj.TangentialDistance,
                                   axis, center, obj.NumberCircles, obj.Symmetry)
-
-        self.buildShape(obj, pl, pls)
-        self.props_changed_clear()
-        return not self.use_link
+        return pls
 
 
 # Alias for compatibility with v0.18 and earlier
