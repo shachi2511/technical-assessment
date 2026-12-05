@@ -13,7 +13,8 @@
 import { TAKEOFF_SCHEMA } from "./constants.js";
 import { priceShape, needsMetrics } from "./pricing.js";
 import { repairConditionMultipliers } from "./multiplier.js";
-import { validateShape, validateCondition } from "./model.js";
+import { validateShape, validateCondition, isHeightSource } from "./model.js";
+import { numOrNull } from "./num.js";
 
 /** The condition keys a saved document carries. */
 const CONDITION_KEYS = [
@@ -59,6 +60,58 @@ export function buildTakeoffDocument({
 }
 
 /**
+ * Read a wall's height the way the build that wrote it priced it, so no
+ * stored quantity moves on load.
+ *
+ *   a valid height_source                 -> kept as it is
+ *   an unknown height_source              -> read as absent, with a note
+ *   absent, height_ft > 0                 -> "override": the half-built build
+ *                                            priced any nonzero height_ft as
+ *                                            the wall's own, then lost the
+ *                                            marker on save
+ *   absent, height_ft 0/absent            -> follows the condition (that build
+ *                                            priced 0 at the condition's
+ *                                            height); a stray 0 is removed so
+ *                                            it cannot read as a 0 ft wall
+ *
+ * A wall that follows its condition but whose stored area is not what the
+ * condition's height gives keeps its stored area; a note names what it will
+ * re-price to.
+ */
+function migrateWallHeight(shape, sheet, cond, notes) {
+  if (shape.measure_role !== "surface_area") return shape;
+  let s = shape;
+  if (s.height_source !== undefined && !isHeightSource(s.height_source)) {
+    notes.push(
+      `Wall ${s.id}: unknown height source ${JSON.stringify(s.height_source)} - read as not set.`,
+    );
+    const { height_source: _unknown, ...rest } = s;
+    s = rest;
+  }
+  if (s.height_source === undefined) {
+    const own = numOrNull(s.height_ft);
+    if (own != null && own > 0) {
+      s = { ...s, height_source: "override" };
+    } else if (s.height_ft !== undefined) {
+      const { height_ft: _stray, ...rest } = s;
+      s = rest;
+    }
+  }
+  const stored = numOrNull(s.computed?.area_sf);
+  if (s.height_source !== "override" && stored != null && sheet?.feet_per_px) {
+    const now = priceShape(s, sheet.dims, sheet.feet_per_px, cond).area_sf;
+    if (Math.abs(now - stored) > 0.005) {
+      const name = s.label ? `${s.id} (${s.label})` : s.id;
+      notes.push(
+        `Wall ${name} is stored at ${stored} SF, but its condition's height gives ${now} SF. ` +
+        `It keeps ${stored} SF until it is next re-priced, then shows ${now} SF.`,
+      );
+    }
+  }
+  return s;
+}
+
+/**
  * Read a saved document back.
  *
  * @returns {{ doc: object, notes: string[] }} `notes` carries anything the
@@ -92,9 +145,13 @@ export function parseTakeoffDocument(raw) {
     if (errs.length) notes.push(`Condition ${c?.id}: ${errs.join("; ")}`);
   }
 
+  const sheetById = new Map(sheets.map((s) => [s.sheet_id, s]));
+  const condById = new Map(conditions.map((c) => [c.id, c]));
   const shapes = [];
   for (const s of raw.shapes || []) {
-    const kept = pick(s, SHAPE_KEYS);
+    const kept = migrateWallHeight(
+      pick(s, SHAPE_KEYS), sheetById.get(s.sheet_id), condById.get(s.condition_id), notes,
+    );
     const errs = validateShape(kept);
     if (errs.length) {
       notes.push(`Dropped a measurement: ${errs.join("; ")}`);

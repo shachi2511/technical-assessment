@@ -188,3 +188,135 @@ test("a wall that was never priced is still priced on load", () => {
   assert.deepEqual(shapes[0].computed, { area_sf: 270, perimeter_lf: 30 });
   assert.deepEqual(shapes[1].computed, { area_sf: 270, perimeter_lf: 30 });
 });
+
+test("a wall drawn before its sheet had a scale is not re-priced on load, and is priced once the scale is set", () => {
+  const s = new Session({
+    sheets: [{ sheet_id: "A201", dims: { w: 1000, h: 1000 }, feet_per_px: null }],
+    conditions: [{ id: "c-wall", finish_tag: "P-2", height_ft: 9 }],
+    shapes: [],
+  });
+  const { id } = s.commit_measurement({
+    sheet_id: "A201", condition_id: "c-wall", measure_role: "surface_area",
+    verts_norm: [[0.1, 0.1], [0.4, 0.1]],
+  });
+  assert.deepEqual(s.shape(id).computed, { area_sf: 0, perimeter_lf: 0 }, "no scale yet, so nothing to measure in feet");
+
+  const { session: back, healed } = Session.load(JSON.parse(toJson(s.save())));
+  assert.equal(healed, 0);
+  assert.deepEqual(back.shape(id).computed, { area_sf: 0, perimeter_lf: 0 });
+
+  // 1/4" = 1'-0" is 4/144 ft per px: 300 px = 8.33 LF, x 9 ft = 75 SF
+  back.set_sheet_scale({ sheet_id: "A201", label: '1/4" = 1\'-0"' });
+  assert.deepEqual(back.shape(id).computed, { area_sf: 75, perimeter_lf: 8.33 });
+});
+
+// ---------------------------------------------------------------------------
+// Older files (Finding 10). Decision: read each wall the way the build that
+// wrote it priced it, and never move a stored quantity on load.
+//   (a) no height fields                      -> follows the condition
+//   (b) height_ft > 0, no height_source        -> its own height (override)
+//       height_ft 0, no height_source          -> follows the condition
+//   unknown height_source                      -> read as no marker, kept, noted
+//   (c) stored area != what the condition's height gives
+//                                              -> stored area kept, follows the
+//                                                 condition, noted
+// ---------------------------------------------------------------------------
+
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+import { rollUpConditions, grandTotals } from "../src/rollup.js";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const demoRaw = () => JSON.parse(readFileSync(join(here, "../fixtures/demo-project.json"), "utf8"));
+
+// An older file: one 9 ft condition, every wall 30 LF on a 0.1 ft/px sheet.
+const oldFile = (...walls) => ({
+  schema: "takeoff.canvas.v1",
+  project_name: "",
+  sheets: [{ sheet_id: "A101", dims: { w: 1000, h: 1000 }, feet_per_px: 0.1 }],
+  conditions: [{ id: "c-wall", finish_tag: "P-2", height_ft: 9 }],
+  shapes: walls.map((w) => ({
+    sheet_id: "A101", condition_id: "c-wall", measure_role: "surface_area",
+    verts_norm: [[0.1, 0.1], [0.4, 0.1]], ...w,
+  })),
+});
+
+test("loading the demo project moves no number and raises no note", () => {
+  const raw = demoRaw();
+  const { session, notes } = Session.load(raw);
+  assert.deepEqual(notes, []);
+  for (const s of raw.shapes) {
+    assert.deepEqual(session.shape(s.id).computed, s.computed, `${s.id} moved on load`);
+  }
+  assert.deepEqual(
+    grandTotals(rollUpConditions(session.conditions, session.shapes)),
+    grandTotals(rollUpConditions(raw.conditions, raw.shapes)),
+  );
+});
+
+test("(a) a wall with no height fields follows its condition", () => {
+  const { session, notes } = Session.load(oldFile(
+    { id: "a", computed: { area_sf: 270, perimeter_lf: 30 } },
+  ));
+  assert.deepEqual(notes, []);
+  assert.notEqual(session.shape("a").height_source, "override");
+  assert.equal(session.shape("a").computed.area_sf, 270);
+  session.set_condition_height({ condition_id: "c-wall", height: 10 });
+  assert.equal(session.shape("a").computed.area_sf, 300);
+});
+
+test("(b) a 12 ft wall with no marker keeps its own height through a condition change", () => {
+  const { session, notes } = Session.load(oldFile(
+    { id: "b12", height_ft: 12, computed: { area_sf: 360, perimeter_lf: 30 } },
+  ));
+  assert.deepEqual(notes, []);
+  assert.equal(session.shape("b12").height_source, "override");
+  assert.equal(session.shape("b12").computed.area_sf, 360);
+  session.set_condition_height({ condition_id: "c-wall", height: 10 });
+  assert.equal(session.shape("b12").computed.area_sf, 360, "30 LF x its own 12 ft, not the condition's 10 ft");
+});
+
+test("(b) a 0 ft wall with no marker follows its condition and does not read as a 0 ft override", () => {
+  // the half-built build priced height_ft 0 at the condition's height
+  const { session, notes } = Session.load(oldFile(
+    { id: "b0", height_ft: 0, computed: { area_sf: 270, perimeter_lf: 30 } },
+  ));
+  assert.deepEqual(notes, []);
+  const w = session.shape("b0");
+  assert.notEqual(w.height_source, "override");
+  assert.equal(w.height_ft == null, true, `a stray 0 must not stay on a wall that follows its condition (got ${w.height_ft})`);
+  assert.equal(w.computed.area_sf, 270);
+  session.set_condition_height({ condition_id: "c-wall", height: 10 });
+  assert.equal(session.shape("b0").computed.area_sf, 300);
+});
+
+test("a misspelled height marker no longer drops the wall; it is read as no marker, with a note", () => {
+  const { session, notes } = Session.load(oldFile(
+    { id: "typo", height_ft: 12, height_source: "OVERRIDE", computed: { area_sf: 360, perimeter_lf: 30 } },
+  ));
+  assert.equal(session.shapes.length, 1, "the wall is kept");
+  assert.equal(notes.length, 1);
+  assert.match(notes[0], /typo/);
+  assert.match(notes[0], /OVERRIDE/);
+  // read as no marker: height_ft 12 > 0, so (b): its own 12 ft
+  assert.equal(session.shape("typo").height_source, "override");
+  assert.equal(session.shape("typo").computed.area_sf, 360);
+  session.set_condition_height({ condition_id: "c-wall", height: 10 });
+  assert.equal(session.shape("typo").computed.area_sf, 360);
+});
+
+test("(c) a stored area that the condition's height does not give is kept, follows the condition, and is noted", () => {
+  // 30 LF stored at 300 SF, but the condition's 9 ft gives 270 SF
+  const { session, notes } = Session.load(oldFile(
+    { id: "stale", label: "Stair 2", computed: { area_sf: 300, perimeter_lf: 30 } },
+  ));
+  assert.equal(session.shape("stale").computed.area_sf, 300, "the stored quantity does not move on load");
+  assert.notEqual(session.shape("stale").height_source, "override");
+  assert.equal(notes.length, 1);
+  assert.match(notes[0], /stale/);
+  assert.match(notes[0], /300/);
+  assert.match(notes[0], /270/);
+  session.set_condition_height({ condition_id: "c-wall", height: 12 });
+  assert.equal(session.shape("stale").computed.area_sf, 360, "it follows the condition from the next re-price");
+});
