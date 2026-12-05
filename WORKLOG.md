@@ -162,7 +162,7 @@ Ordered as the human set it: first the owed preview feature, then the array's de
    - **Fixed** by the Finding 3 change (commit 9ecf081); pinned by tests (see Finding 4 below). The remaining case, with recomputes frozen, was fixed by Finding 8.
 5. **A single group behaves differently from a list holding that group.** Previewing a move of 5 on a group given alone moves nothing: the group's child stays at z = 0. Given as `[group]`, the child moves to 5. Only the list path expands groups into their contents. Confirmed. **Fixed** (see Finding 5 below).
    - Checked and correct, so not findings: a cancelled session leaves the undo stack empty. A 0° rotation commits as the identity placement (unchanged) with one undo step.
-6. **An array changed to zero copies keeps showing its old copies.** An ortho array (a grid of copies) is 2 x 1 x 1; its 3 x 2 x 1 version holds 6 copies. Setting `NumberX` to 0 still shows `Count` 6, 6 placements and 6 copies; it should show 0. `buildShape` in `draftlink.py` writes nothing when the derived list is empty. Confirmed.
+6. **An array changed to zero copies keeps showing its old copies.** An ortho array (a grid of copies) is 2 x 1 x 1; its 3 x 2 x 1 version holds 6 copies. Setting `NumberX` to 0 still shows `Count` 6, 6 placements and 6 copies; it should show 0. `buildShape` in `draftlink.py` writes nothing when the derived list is empty. Confirmed. **Fixed** (see Finding 6 below).
    - A polar array (copies around a centre) with `NumberPolar` 0 gives `Count` 1, the base alone. Decided: it should give 0 (see Decisions). Upstream FreeCAD (the original open-source code this is taken from) returns 1.
 7. **An array moved in the same recompute as its base ignores the base's move.** The base moves up 9 and the array moves right 100, then the document recomputes. `PlacementList` stays at z = 0 and the copies show at (100,0,0) and (150,0,0). They should be at (100,0,9) and (150,0,9). Moving the base alone works (z = 9). `Array.execute` skips the rebuild whenever only its own `Placement` changed. It does not notice that its base changed too. Confirmed. **Fixed** (see Finding 7 below).
 8. **After an abort or an undo, an array ignores its base's next move.** The array is moved inside a transaction, which is then aborted (or committed and undone). The array keeps `props_changed = ['Placement']`. The base is then moved up 9 and the document recomputed: the array stays at z = 0; it should be at 9. Undo restores properties but not the state the object's Python handler keeps. That handler is called the proxy; it is not copied into the snapshot. Wires keep the same leftover, but nothing upstream triggers their rebuild, so no wrong number was seen for them. Confirmed. **Fixed** (see Finding 8 below).
@@ -178,7 +178,7 @@ Ordered as the human set it: first the owed preview feature, then the array's de
     - Decided: drop the base when its array is also selected (see Decisions). **Fixed** (see Finding 12 below).
 13. **Selection filtering does not do what its description says; two helpers are unused.** `filter_objects` in `utils.py` only removes duplicates. It ignores its `copy` argument and does not drop array copies or bases as its description says. `is_modification_allowed` and `dependents_of` are defined but nothing calls them. Needs confirming: what should be filtered is tied to Finding 12's decision.
     - Since Finding 12: `filter_objects` drops an array's base and uses its `copy` argument. Both helpers are still unused; see Finding 12, Regressions checked.
-14. **Scaling an array never scales the spacing between its copies.** The array (2 copies, 50 apart, its own placement at x = 100) is scaled x2 about the origin, together with its base. The copies end at x = 200 and 250, each 8 wide. A true x2 would put them at 200 and 300. `scale` scales the array's position and the base's geometry, but not the array's intervals. Confirmed by throwaway script (2026-12-05); not fixed. It predates the preview feature.
+14. **Scaling an array never scales the spacing between its copies.** Not to be fixed now (human's decision); details under Unresolved.
 
 ### Finding 5: A group given alone did not preview its contents; a group in a list moved the group itself
 - **Behaviour:** The test scene has a group holding a rectangle at (7,0,0) and a nested group with another rectangle. The preview is a move of (3,4,0) with a 30° turn.
@@ -373,6 +373,39 @@ Ordered as the human set it: first the owed preview feature, then the array's de
   - **Behaviour change:** with an array and its base both selected, move, rotate and the preview no longer touch the base, and commit selects only the array.
   - **Helpers:** `is_modification_allowed` and `dependents_of` are still unused. The first contradicts the decision: it would refuse a base selected alone. The second was meant for clearing on cancel, which was not needed (Finding 4). Both could be removed. Not done in this change, as the human asked.
 - **Shares a cause with:** Finding 13 (the helper that did not filter).
+- **Commit:** 8e5e8ef
+
+### Finding 6: An array that derived no copies kept showing its old ones
+- **Behaviour:**
+  - An ortho array (a grid of copies) of 2 x 2 changed to `NumberX` 0 still showed `Count` 4, 4 placements and 4 copies. The same for `NumberY` or `NumberZ` 0; it should show 0.
+  - Created with 0, it had no shape at all.
+  - A polar array (copies around a centre) with 0 copies, and a circular array with 0 circles, each showed 1: the base.
+- **How found:** Reading `buildShape` in `draftlink.py`; confirmed by throwaway script (see the findings list).
+- **How confirmed:** `tests/test_array.py`, class `TestAComputedZeroIsAnAnswer`.
+  - Before the fix, 7 of its 9 tests failed (10 failing checks, counting the cases inside each test). Ortho stayed at 4; created with 0, its shape was `None`; polar and circular gave 1. The undo, save/reopen and "move a zero-count array" tests also failed: their arrays never reached 0.
+  - "Back from zero" and "one circle is the base alone" passed before and after.
+  - After the fix all pass.
+- **Root cause:** The code read "no placements" as "nothing to do" and published nothing. The spec says an empty result is an answer. Polar and circular also turned 0 into "the base alone".
+- **Fix:**
+  - `draftlink.py`, `buildShape`: `Count`, `PlacementList` and the shape are always written, even when empty. An empty result gives an empty shape, not none.
+  - `array.py`: `polar_placements` returns no placements for 0 copies (the human's decision), and `circ_placements` for 0 circles (see Decisions).
+  - Polar and circular each needed their own line, because they started their list with the base before looking at the count.
+- **Alternatives considered:**
+  - (a) Write empty values only in `Array.execute`, leaving `buildShape` as it was. Rejected: `buildShape` is the one place that publishes, and other array kinds built on it would keep the same hole.
+  - (b) Treat any count below 1 as 0 for polar and circular. Not done: that changes negative counts, which is the human's call (see Unresolved).
+- **Tests added:** `TestAComputedZeroIsAnAnswer`. "Shows nothing" means `Count` 0, an empty `PlacementList`, a shape with no copies, and an area of 0.
+  - Each of `NumberX`, `NumberY` and `NumberZ` set to 0 shows nothing. Created with 0, it shows nothing.
+  - Back from 0 to 2: 4 copies at the right places.
+  - Polar with 0 shows nothing, at 360° and at 90°.
+  - Circular with 1 circle is the base alone; with 0 circles it shows nothing.
+  - Moving a zero-count array does not crash and still shows nothing. The rebuild shortcut from Finding 7 has no first copy to compare, and it takes the empty case as matching.
+  - Undoing the change to 0 brings back `Count` 4, its placements and 4 copies.
+  - 0 survives save and reopen, and a recompute after reopening.
+- **Regressions checked:** Full suite: 124 of 124 pass. The throwaway script was re-run on zero and negative counts.
+  - **Behaviour change:** an ortho count below 0 now gives `Count` 0. Before, an array created that way had no shape, and an edited one kept its old count.
+  - Polar and circular counts below 0 are unchanged: they still give the base alone (`Count` 1). So polar gives 0 for 0 but 1 for −1 (see Unresolved).
+  - Not changed: an array whose base has no shape (a wire with fewer than 2 points) reports `Count` N while showing no copies. That predates this change and was not tested.
+- **Shares a cause with:** none.
 - **Commit:** (human fills in)
 
 ## Decisions
@@ -396,8 +429,9 @@ Ordered as the human set it: first the owed preview feature, then the array's de
   - Alternative: treat `Center` as an offset from the base. Rejected: no comment or upstream code supports it, and `polar_placements` does not read it that way.
 - **Assessment B, a pending change left after a frozen-recompute cancel (decided by the human).** Option (b): fix the cause in the array's rebuild check (Findings 7 and 8), so no path can leave a pending `Placement` that blocks a needed rebuild. Done in Finding 8, and pinned by its frozen-recompute test, so the item has left Unresolved. Option (a) rejected: clearing pending changes on cancel fixes only the preview path, and abort, undo and reopen would keep the same hole.
 - **Assessment B, chains of arrays (Finding 12; rule set by me, matches the human's expectation).** An object is dropped when any selected array is built on it, directly or through other arrays. With array2 on array1 on base, all three selected, only array2 is changed. Selected array2 plus base (array1 not selected) also drops the base: moving it would reach array2's copies through array1. Alternative: only direct bases. Rejected: array2 plus base would still be moved twice.
-- **Assessment B, `copy=True` keeps both (Finding 12; my choice, to confirm).** When copying, the rule is not applied. The new array is still built on the original base, so nothing is applied twice, and the result is as before: a moved array copy and a moved base copy. Alternative: drop the base when copying too. Not chosen: it changes what a copy produces, and no double-apply calls for it.
-- **Assessment B, scale keeps an array's base (Finding 12; on evidence, to confirm).** See Finding 12, Alternatives (b). Alternative: one rule for every modifier. Rejected: it makes scale's result worse (the resize is lost).
+- **Assessment B, `copy=True` keeps both (Finding 12; my choice, confirmed by the human).** When copying, the rule is not applied. The new array is still built on the original base, so nothing is applied twice, and the result is as before: a moved array copy and a moved base copy. Alternative: drop the base when copying too. Not chosen: it changes what a copy produces, and no double-apply calls for it.
+- **Assessment B, scale keeps an array's base (Finding 12; on evidence, confirmed by the human).** See Finding 12, Alternatives (b). Alternative: one rule for every modifier. Rejected: it makes scale's result worse (the resize is lost).
+- **Assessment B, a circular array of 0 or 1 circles (Finding 6; my reading, to confirm).** The property says "Number of concentric circles. The 'Base' object counts as one circle." So 1 circle is the base alone (`Count` 1). 0 circles is not even the base: `Count` 0, consistent with the polar decision above. Alternative: 0 also means "the base alone", as before and as upstream returns.
 - **Assessment A, how a wall is cleared.** `clearWallHeight` removes `height_ft`. Alternative: write `null`. Both are distinguishable from 0; removing matches the saved file's "omit when empty" rule.
 
 ## AI suggestions rejected
@@ -408,6 +442,15 @@ Ordered as the human set it: first the owed preview feature, then the array's de
 
 ## Unresolved
 
+- **Assessment B: negative array counts give inconsistent answers (found with Finding 6; waiting for the human).** Shown by a throwaway script after the Finding 6 fix:
+  - Ortho with −1 or −3: `Count` 0.
+  - Polar with −1 copies, and circular with −1 circles: `Count` 1, the base alone. So 0 gives 0, but −1 gives 1.
+  - A circular `Symmetry` of −2 is read as 1 (13 copies).
+  - Nothing refuses a negative count; the property is a plain integer.
+  - Proposed: (a) treat any count below 0 as 0 everywhere: `Count` 0, the same as the 0 rule; or (b) refuse a negative count when it is set, as FreeCAD does with a constrained integer property. The stand-in has no such property type, so the check would go in the array's `onChanged`.
+  - Recommendation: (a). It is one comparison per array type, and it never refuses input someone else wrote.
+  - Next step: the human chooses. Estimate: 20 min with tests.
+- **Assessment B: scaling an array never scales the spacing between its copies (Finding 14).** An array has 2 copies, 50 apart, and its own placement at x = 100. It is scaled x2 about the origin, together with its base. The copies end at x = 200 and 250, each 8 wide; a true x2 would put them at 200 and 300. `scale` scales the array's position and the base's geometry, but never the array's intervals. Shown by a throwaway script on 2026-12-05. `TestScaleWithAnArrayAndItsBase` pins today's result. Not fixed, by the human's decision. It predates the preview feature. Whether scaling an array should scale its intervals (and its radial and tangential distances) is a product decision for the product owner. Next step: get that decision. If yes, scale the interval vectors and distances by the factor (uniform factors only), and update the pinning test. Estimate: 1 h including tests.
 - **Assessment B: a preview session that is never committed or cancelled keeps the document's transaction open.** Every later session on that document is then refused. A plain `openTransaction` elsewhere would silently replace it. Known from the Finding 3 design; not tested. Next step: decide with the human whether the interactive tool guarantees an end (for example `try/finally`), or whether the session should offer a context manager. Estimate: 20 min.
 - **Assessment B: objects created during an open session are removed by cancel.** Abort restores the document as it was at open. The preview itself creates nothing, so this matters only if other code adds objects mid-session. Known by reading `Document._restore`; not tested. Next step: confirm with the human that a session is modal. Estimate: 5 min.
 

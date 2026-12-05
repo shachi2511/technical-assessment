@@ -214,6 +214,104 @@ class TestDerivedStateFollowsTheBase(unittest.TestCase):
         self.assertEqual(self.arr.Count, 3)
 
 
+class TestAComputedZeroIsAnAnswer(unittest.TestCase):
+    """Spec: an array that derives no elements has derived an answer, and the
+    derived properties have to say so: Count 0, an empty PlacementList, and a
+    shape with no copies - never the previous answer left in place."""
+
+    def setUp(self):
+        self.doc = App.newDocument("zero")
+        App.ActiveDocument = self.doc
+        self.base = make_rectangle(4, 4, doc=self.doc)
+
+    def assertShowsNothing(self, arr):
+        self.assertEqual(arr.Count, 0)
+        self.assertEqual(arr.PlacementList, [])
+        self.assertIsNotNone(arr.Shape)
+        self.assertEqual(len(arr.Shape.Children), 0)
+        self.assertEqual(arr.Shape.Area, 0)
+
+    def _ortho(self):
+        return make_ortho_array(self.base, v_x=App.Vector(50, 0, 0), n_x=2, n_y=2, n_z=1,
+                                doc=self.doc)
+
+    def test_an_ortho_count_set_to_zero_in_any_direction_derives_no_copies(self):
+        for name in ("NumberX", "NumberY", "NumberZ"):
+            with self.subTest(name):
+                arr = self._ortho()
+                self.assertEqual(arr.Count, 4)
+                setattr(arr, name, 0)
+                self.doc.recompute()
+                self.assertShowsNothing(arr)
+
+    def test_an_ortho_array_created_with_zero_derives_no_copies(self):
+        arr = make_ortho_array(self.base, n_x=0, n_y=2, n_z=1, doc=self.doc)
+        self.assertShowsNothing(arr)
+
+    def test_back_from_zero_the_array_derives_its_copies_again(self):
+        arr = self._ortho()
+        arr.NumberX = 0
+        self.doc.recompute()
+        arr.NumberX = 2
+        self.doc.recompute()
+        self.assertEqual(arr.Count, 4)
+        self.assertEqual(sorted((round(p.Base.x, 9), round(p.Base.y, 9)) for p in arr.PlacementList),
+                         [(0.0, 0.0), (0.0, 50.0), (50.0, 0.0), (50.0, 50.0)])
+        self.assertEqual(len(arr.Shape.Children), 4)
+
+    def test_a_polar_array_of_zero_derives_no_copies(self):
+        # Decision (Finding 6): 0 means no elements, not "the base alone".
+        for angle in (360, 90):
+            with self.subTest(angle=angle):
+                arr = make_polar_array(self.base, number=0, angle=angle, doc=self.doc)
+                self.assertShowsNothing(arr)
+
+    def test_a_circular_array_of_one_circle_is_the_base_alone(self):
+        # "Number of concentric circles. The 'Base' object counts as one circle."
+        arr = make_circular_array(self.base, r_distance=50, tan_distance=25,
+                                  number=1, doc=self.doc)
+        self.assertEqual(arr.Count, 1)
+        self.assertTrue(arr.PlacementList[0].isSame(self.base.Placement, 0))
+
+    def test_a_circular_array_of_zero_circles_derives_no_copies(self):
+        # Zero circles is not even the one circle the Base counts as.
+        arr = make_circular_array(self.base, r_distance=50, tan_distance=25,
+                                  number=0, doc=self.doc)
+        self.assertShowsNothing(arr)
+
+    def test_moving_a_zero_count_array_shows_nothing_and_does_not_crash(self):
+        arr = self._ortho()
+        arr.NumberX = 0
+        self.doc.recompute()
+        arr.Placement = App.Placement(App.Vector(100, 0, 0), App.Rotation())
+        self.doc.recompute()
+        self.assertShowsNothing(arr)
+
+    def test_undoing_a_change_to_zero_restores_the_copies(self):
+        arr = self._ortho()
+        before = (arr.Count, [(tuple(p.Base), p.Rotation.Q) for p in arr.PlacementList])
+        self.doc.openTransaction("to zero")
+        arr.NumberX = 0
+        self.doc.recompute()
+        self.doc.commitTransaction()
+        self.assertShowsNothing(arr)
+        self.assertTrue(self.doc.undo())
+        self.assertEqual((arr.Count, [(tuple(p.Base), p.Rotation.Q) for p in arr.PlacementList]),
+                         before)
+        self.assertEqual(len(arr.Shape.Children), 4)
+
+    def test_a_zero_count_survives_save_and_reopen(self):
+        arr = self._ortho()
+        arr.NumberX = 0
+        self.doc.recompute()
+        buf = self.doc.saveToBuffer()
+        self.doc.restoreFromBuffer(buf)
+        again = self.doc.getObject(arr.Name)
+        self.assertShowsNothing(again)
+        self.doc.recompute()
+        self.assertShowsNothing(again)
+
+
 class TestCircularArray(unittest.TestCase):
     def setUp(self):
         self.doc = App.newDocument("test")
