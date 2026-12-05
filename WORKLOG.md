@@ -153,12 +153,13 @@ Ordered by how much damage each does to quantities someone orders from. Status i
 Ordered as the human set it: first the owed preview feature, then the array's derived state, then the rest. Numbers come from two throwaway scripts run on 2026-12-05, before any change. The scripts were not kept; each finding gets a permanent test when it is fixed. A **placement** is an object's position plus rotation. **Derived state** is what the document computes rather than the user setting, such as an array's `Count` and `PlacementList` (one placement per copy). **`props_changed`** is the list an object keeps of properties changed since its last rebuild. When that list holds only `Placement`, the rebuild is skipped.
 
 1. **A preview stacks each new transformation on the last one.** Previewing a move of 10, then a move of 10, shows the object at x = 20; it should show 10. A later move of 0 leaves it at 20; it should go back to 0. `set_transform` in `preview.py` applies the new transformation to the current placement, not to the placement the object had when the session opened. Confirmed. **Fixed** (see Finding 1 below).
-2. **Commit writes a different result from the one shown.** A previewed move of 10 is committed as 20. A previewed 90° rotation is committed as 180°. `commit` applies the transformation again on top of the preview. Confirmed.
-3. **Undo after a commit returns to the preview, not to the state before the session.** After committing a move of 10, undo leaves the object at x = 10; it should be at 0. `commit` takes the undo snapshot (a copy of the document taken when a transaction opens) after the preview has already moved the objects. Confirmed.
+2. **Commit writes a different result from the one shown.** A previewed move of 10 is committed as 20. A previewed 90° rotation is committed as 180°. `commit` applies the transformation again on top of the preview. Confirmed. **Fixed** (see Finding 2 below).
+3. **Undo after a commit returns to the preview, not to the state before the session.** After committing a move of 10, undo leaves the object at x = 10; it should be at 0. `commit` takes the undo snapshot (a copy of the document taken when a transaction opens) after the preview has already moved the objects. Confirmed. **Fixed** (see Finding 3 below).
 4. **Cancel leaves objects downstream of the preview wrong.** These are objects built from the previewed ones, such as an array built on a previewed base.
    - Base previewed up 9, then cancelled: the base is back at z = 0, but its array still lists its copies at z = 9. They correct only at some later recompute (the document's rebuild of changed objects).
    - Array previewed, then cancelled: the array keeps `Placement` in `props_changed`. Its base is then moved up 9 and the document recomputed. The array stays at z = 0; it should be at 9. The array skips the rebuild (see Finding 8).
    - `cancel` restores placements but does not recompute, and does not clear `props_changed`. Confirmed.
+   - After the Finding 2+3 change, neither symptom reproduces in the throwaway script: cancel now aborts the session's transaction (see Finding 3). Not yet pinned by tests; still open.
 5. **A single group behaves differently from a list holding that group.** Previewing a move of 5 on a group given alone moves nothing: the group's child stays at z = 0. Given as `[group]`, the child moves to 5. Only the list path expands groups into their contents. Confirmed. **Fixed** (see Finding 5 below).
    - Checked and correct, so not findings: a cancelled session leaves the undo stack empty. A 0° rotation commits as the identity placement (unchanged) with one undo step.
 6. **An array changed to zero copies keeps showing its old copies.** An ortho array (a grid of copies) is 2 x 1 x 1; its 3 x 2 x 1 version holds 6 copies. Setting `NumberX` to 0 still shows `Count` 6, 6 placements and 6 copies; it should show 0. `buildShape` in `draftlink.py` writes nothing when the derived list is empty. Confirmed.
@@ -220,7 +221,52 @@ Ordered as the human set it: first the owed preview feature, then the array's de
   - "an array on a previewed base shows only the latest transform": the copies after each step: (10,0,0) and (60,0,0), the same again, then (0,0,0) and (50,0,0) turned 90°. `Count` stays 2.
 - **Regressions checked:** Full suite: 83 of 83 pass. Commit behaves as before: it still applies the transformation twice (Finding 2). Its existing tests check only that the session ends and what it selects. Not checked: commit's numbers, which Finding 2 covers.
 - **Shares a cause with:** Finding 2 (both treat the current placement as the starting point).
-- **Commit:** (human fills in)
+- **Commit:** 24ba123
+
+### Finding 2: Commit wrote a different result from the one shown
+- **Behaviour:** An object starts at (5,2,0), turned 15°.
+  - A previewed move of 10 showed x = 15 and was committed as x = 25.
+  - A previewed 90° turn about the origin showed (−2,5,0) and was committed as (−5,−2,0), a 180° turn.
+  - An array on a previewed base showed its copies at x = 10 and 60 and committed them at 20 and 70.
+- **How found:** Reading `commit` in `preview.py`; confirmed by throwaway script (see the findings list).
+- **How confirmed:** `tests/test_preview.py`, class `TestWhatIsCommittedIsWhatWasShown`. Before the fix, all 4 tests failed with the numbers above. After the fix, all 4 pass. Committed placements equal the shown ones with no tolerance.
+- **Root cause:** `commit` assumed the document still held the pre-session placements and had to be given the transformation. The preview had already written it. So commit applied it a second time.
+- **Fix:** `preview.py`, `commit`: no placement is written. Commit recomputes and closes the session's transaction (see Finding 3). Done in the same change as Finding 3. With the second write removed alone, commit was right, but undo did nothing: 10 stayed 10, where today it at least moves 20 back to 10. A throwaway script that patched out the write showed it. The human set the rule: no regression to undo.
+- **Alternatives considered:** Restore the originals, then write `T * original` inside the transaction. Rejected: the snapshot would then be taken from the restored state, which costs two extra recomputes, and it is not "exactly what was shown" if anything downstream recomputes differently.
+- **Tests added:** `TestWhatIsCommittedIsWhatWasShown`:
+  - "a committed move is exactly the move shown": x = 15.
+  - "a committed quarter turn turns the object by 90 degrees not 180".
+  - "move then rotate commits what was shown".
+  - "an array on a previewed base commits the copies shown": `Count` 2, copies at (10,0,2) and (60,0,2).
+- **Regressions checked:** See Finding 3; both were checked in one run.
+- **Shares a cause with:** Finding 1 (the current placement treated as the starting point).
+- **Commit:** (human fills in; shared with Finding 3)
+
+### Finding 3: Undo after a commit went back to the preview, not to before the session
+- **Behaviour:** After a committed move of 10, undo left the object at x = 10; it should be at 0. An array's copies did the same.
+- **How found:** Reading `commit` in `preview.py`; confirmed by throwaway script (see the findings list).
+- **How confirmed:** `tests/test_preview.py`, class `TestACommittedSessionIsOneUndoStep`.
+  - Before the fix, 3 of its 6 tests failed. Undo restored the previewed placements and copies, not the pre-session ones. Opening a session inside an open transaction was not refused. Nor was a second session on the same document.
+  - The other 3 passed already and are kept as guards: zero move, zero rotation, and "a new session can open after commit or cancel".
+  - After the fix, all 6 pass.
+- **Root cause:** The undo snapshot was taken when commit ran. By then the document already showed the preview. A transaction's snapshot records the state when it opens, so it has to open before anything is shown.
+- **Fix:**
+  - `preview.py`: the session opens its transaction when it opens. Commit closes it (one undo step, named after the session's label). Cancel aborts it, which restores the whole document as it was at open and leaves the undo stack untouched. The old cancel wrote the originals back; that loop is gone.
+  - Before opening, the session checks for an open transaction and refuses with `RuntimeError`. The document holds only one, and opening a second would silently replace the first.
+  - `FreeCAD.py` (the stand-in kernel): added a read-only `Document.HasPendingTransaction`. Real FreeCAD has the same attribute (`src/App/Document.pyi`, branch `main`, checked 2026-12-05). It is the public way to ask; the alternative was reading the stand-in's private `_open`.
+- **Alternatives considered:** Open the transaction at commit, after restoring the originals. Rejected: it needs restore, recompute, reapply and recompute again, and cancel would then rebuild derived state, not restore it exactly.
+- **Tests added:** `TestACommittedSessionIsOneUndoStep`:
+  - "undo after commit restores placements and the array's derived state": exact, with no recompute between undo and the check. Exactly one undo step, with the session's label.
+  - "a zero move commits as one undo step that changes nothing".
+  - "a zero rotation commits as one undo step that changes nothing" (0° about (3,3,0)).
+  - "opening a session while a transaction is open is refused": the open transaction is left intact, and aborting it still restores the object.
+  - "a second session on the same document is refused while one is open".
+  - "a session can be opened after the last one committed or cancelled".
+- **Regressions checked:** Full suite: 93 of 93 pass, including the existing cancel tests: cancel puts objects back, cancel twice is safe, cancel ends the session. The throwaway preview script was re-run: Findings 1, 2, 3 and 5 no longer reproduce, and both Finding 4 symptoms are gone (see the findings list). **Behaviour changes:**
+  - A session now holds the document's transaction from open to commit or cancel. Any other edit made meanwhile is folded into the commit's undo step, or rolled back by cancel.
+  - A session that is never ended leaves the transaction open (see Unresolved).
+- **Shares a cause with:** Finding 2 (fixed in the same change).
+- **Commit:** (human fills in; shared with Finding 2)
 
 ## Decisions
 
@@ -249,6 +295,9 @@ Ordered as the human set it: first the owed preview feature, then the array's de
 - **Saved projects with a doubled imported scale (Finding 4).** Recommended option (b): flag on load any sheet marked "imported" whose scale is exactly twice a standard 1:R. Human chose (a), leave and document, because the detection gives false positives: a correct 1:100 is exactly twice 1:50. My recommendation had claimed such sheets "can be recognised"; that was wrong.
 
 ## Unresolved
+
+- **Assessment B: a preview session that is never committed or cancelled keeps the document's transaction open.** Every later session on that document is then refused. A plain `openTransaction` elsewhere would silently replace it. Known from the Finding 3 design; not tested. Next step: decide with the human whether the interactive tool guarantees an end (for example `try/finally`), or whether the session should offer a context manager. Estimate: 20 min.
+- **Assessment B: objects created during an open session are removed by cancel.** Abort restores the document as it was at open. The preview itself creates nothing, so this matters only if other code adds objects mid-session. Known by reading `Document._restore`; not tested. Next step: confirm with the human that a session is modal. Estimate: 5 min.
 
 - **Assessment A: the roll-up's `multiplier || 1` (Finding 11).** A 0 multiplier would bill at x1 if it ever reached the roll-up. Today the load-time repair stops it; not checked whether every other way a multiplier is set (the agent, editing) goes through the same guard. Next step: search every place a multiplier is written, and add a test if one bypasses the guard. Estimate: 20 min.
 

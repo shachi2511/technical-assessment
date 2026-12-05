@@ -45,8 +45,21 @@ class PreviewSession:
 
         self.label = label
         self.document = self.objects[0].Document
+
+        # The undo step has to capture the document as it was BEFORE anything
+        # is shown, so the transaction opens now and stays open for the whole
+        # session. The document holds only one open transaction, so a session
+        # refuses to start inside someone else's (or another session's): it
+        # would silently replace it.
+        if self.document.HasPendingTransaction:
+            raise RuntimeError(
+                "A transaction is already open on this document; "
+                "finish it before opening a preview."
+            )
+
         self.transform = App.Placement()
         self._originals = {obj.Name: App.Placement(obj.Placement) for obj in self.objects}
+        self.document.openTransaction(self.label)
         self._active = True
 
     # -- state -------------------------------------------------------------
@@ -89,13 +102,13 @@ class PreviewSession:
 
     # -- ending the session ------------------------------------------------
     def commit(self):
-        """Write the previewed transformation into the document."""
+        """Keep what the preview is showing, as one undoable step.
+
+        The placements already hold exactly what was shown, so nothing is
+        written again. Committing the transaction opened with the session
+        records one step whose undo returns to the pre-session document.
+        """
         self._check_active()
-        self.document.openTransaction(self.label)
-        for obj in self._targets:
-            # the preview is already showing the transformation; writing it
-            # through the same composition makes it permanent
-            obj.Placement = self.transform * obj.Placement
         self.document.recompute()
         self.document.commitTransaction()
         self._active = False
@@ -106,8 +119,9 @@ class PreviewSession:
         """Put every object back the way it was when the session opened."""
         if not self._active:
             return self.objects
-        for obj in self._targets:
-            obj.Placement = self.original_placement(obj)
+        # Aborting the session's transaction puts back the document as it was
+        # at open and leaves nothing on the undo stack.
+        self.document.abortTransaction()
         self._active = False
         return self.objects
 

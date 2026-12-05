@@ -184,6 +184,131 @@ class TestASessionHoldsOneTransformation(unittest.TestCase):
         self.assertEqual(arr.Count, 2)
 
 
+def _exact(placement):
+    """A placement as plain numbers, for comparisons with no tolerance."""
+    return (tuple(placement.Base), tuple(placement.Rotation.Q))
+
+
+def _derived(arr):
+    return arr.Count, [_exact(p) for p in arr.PlacementList]
+
+
+class _SceneWithArray(unittest.TestCase):
+    """A rectangle off the origin and turned, so "the original" is not the
+    identity, and an array built on a second rectangle."""
+
+    def setUp(self):
+        self.doc = App.newDocument("commit")
+        App.ActiveDocument = self.doc
+        self.start = App.Placement(App.Vector(5, 2, 0), App.Rotation(App.Vector(0, 0, 1), 15))
+        self.a = make_rectangle(10, 5, doc=self.doc)
+        self.a.Placement = self.start
+        self.base = make_rectangle(4, 4, doc=self.doc)
+        self.base.Placement = App.Placement(App.Vector(0, 0, 2), App.Rotation())
+        self.arr = make_ortho_array(self.base, v_x=App.Vector(50, 0, 0),
+                                    n_x=2, n_y=1, n_z=1, doc=self.doc)
+        self.doc.recompute()
+
+
+class TestWhatIsCommittedIsWhatWasShown(_SceneWithArray):
+    """Spec: what is committed is exactly what was shown. Not nearly; exactly."""
+
+    def _shown_then_committed(self, drive):
+        s = begin_preview(self.a)
+        drive(s)
+        shown = _exact(self.a.Placement)
+        s.commit()
+        return shown, _exact(self.a.Placement)
+
+    def test_a_committed_move_is_exactly_the_move_shown(self):
+        shown, committed = self._shown_then_committed(lambda s: s.move(App.Vector(10, 0, 0)))
+        self.assertEqual(committed, shown)
+        self.assertEqual(committed[0], (15.0, 2.0, 0.0))
+
+    def test_a_committed_quarter_turn_turns_the_object_by_90_degrees_not_180(self):
+        shown, committed = self._shown_then_committed(
+            lambda s: s.rotate(90, App.Vector(0, 0, 0), App.Vector(0, 0, 1)))
+        self.assertEqual(committed, shown)
+        applied = self.a.Placement.multiply(self.start.inverse())
+        self.assertAlmostEqual(math.degrees(applied.Rotation.Angle), 90, places=9)
+
+    def test_move_then_rotate_commits_what_was_shown(self):
+        def drive(s):
+            s.move(App.Vector(10, 0, 0))
+            s.rotate(90, App.Vector(0, 0, 0), App.Vector(0, 0, 1))
+        shown, committed = self._shown_then_committed(drive)
+        self.assertEqual(committed, shown)
+
+    def test_an_array_on_a_previewed_base_commits_the_copies_shown(self):
+        s = begin_preview(self.base)
+        s.move(App.Vector(10, 0, 0))
+        shown = _derived(self.arr)
+        s.commit()
+        self.assertEqual(_derived(self.arr), shown)
+        self.assertEqual(shown[0], 2)
+        self.assertEqual([pl[0] for pl in shown[1]], [(10.0, 0.0, 2.0), (60.0, 0.0, 2.0)])
+
+
+class TestACommittedSessionIsOneUndoStep(_SceneWithArray):
+    """Spec: a committed session is one undoable step, and undoing it returns
+    the document to the state it was in before the session opened."""
+
+    def _everything(self):
+        return {o.Name: _exact(o.Placement) for o in self.doc.Objects}, _derived(self.arr)
+
+    def test_undo_after_commit_restores_placements_and_the_arrays_derived_state(self):
+        before = self._everything()
+        steps = list(self.doc.UndoNames)
+        s = begin_preview([self.a, self.base], label="Drag")
+        s.move(App.Vector(10, 0, 0))
+        s.rotate(30, App.Vector(1, 1, 0), App.Vector(0, 0, 1))
+        s.commit()
+        self.assertEqual(self.doc.UndoNames, steps + ["Drag"])
+        self.assertNotEqual(self._everything(), before)
+        self.assertTrue(self.doc.undo())
+        # no recompute in between: the derived state itself must come back
+        self.assertEqual(self._everything(), before)
+        self.assertEqual(self.doc.UndoNames, steps)
+
+    def _zero_commit(self, drive):
+        before = self._everything()
+        steps = list(self.doc.UndoNames)
+        s = begin_preview([self.a, self.base])
+        drive(s)
+        s.commit()
+        self.assertEqual(self.doc.UndoNames, steps + ["Preview"])
+        self.assertEqual(self._everything(), before)
+        self.assertTrue(self.doc.undo())
+        self.assertEqual(self._everything(), before)
+
+    def test_a_zero_move_commits_as_one_undo_step_that_changes_nothing(self):
+        self._zero_commit(lambda s: s.move(App.Vector(0, 0, 0)))
+
+    def test_a_zero_rotation_commits_as_one_undo_step_that_changes_nothing(self):
+        self._zero_commit(lambda s: s.rotate(0, App.Vector(3, 3, 0), App.Vector(0, 0, 1)))
+
+    def test_opening_a_session_while_a_transaction_is_open_is_refused(self):
+        self.doc.openTransaction("someone else's edit")
+        with self.assertRaises(RuntimeError):
+            begin_preview(self.a)
+        # the transaction that was already open is untouched: aborting it
+        # still returns to the state it was opened on
+        self.a.Placement = App.Placement(App.Vector(99, 0, 0), App.Rotation())
+        self.doc.abortTransaction()
+        self.assertEqual(_exact(self.a.Placement), _exact(self.start))
+
+    def test_a_second_session_on_the_same_document_is_refused_while_one_is_open(self):
+        begin_preview(self.a)
+        with self.assertRaises(RuntimeError):
+            begin_preview(self.base)
+
+    def test_a_session_can_be_opened_after_the_last_one_committed_or_cancelled(self):
+        begin_preview(self.a).commit()
+        s = begin_preview(self.a)
+        s.cancel()
+        begin_preview(self.a)  # must not raise
+
+
 class TestOneObjectIsASetOfOne(unittest.TestCase):
     """Spec: one object behaves exactly like a set of one, including for a
     group. A group stands for its contents, as it does for Draft move."""

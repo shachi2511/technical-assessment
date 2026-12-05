@@ -869,6 +869,11 @@ class Document:
         return True
 
     @property
+    def HasPendingTransaction(self):
+        """True while a transaction is open. Read-only, as in FreeCAD."""
+        return self._open is not None
+
+    @property
     def UndoNames(self):
         return [label for label, _ in self._undo_stack]
 
