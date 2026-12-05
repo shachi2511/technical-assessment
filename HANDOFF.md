@@ -347,37 +347,24 @@ Decided where the spec was silent. Who decided is in brackets.
 | Circular arrays follow the world rule | High | Tested with an off-axis base, an off-origin centre, a turned base and an X axis, and against a polar array. Checked against upstream source, not against a running FreeCAD. |
 
 
-
 ## AI and tools
 
-> **DRAFT: rewrite in your own voice. Facts only below.**
->
-> - **What Claude Code did:** read both codebases and the spec. Wrote throwaway scripts to
->   confirm suspected bugs and measure numbers before any change. Proposed the findings
->   lists, wrote each failing test, then the fix, then ran the full suite. Kept
->   `WORKLOG.md` after every fix.
-> - **What I decided:** the fix order; no regression to undo, so B2 and B3 went in together; the wall height rule; how to read older files
->   (option 1); "wall"/"condition" wording; re-pricing from geometry; leaving doubled
->   scales as saved; the world rule for circular arrays (B10); dropping the base when an array is also selected; zero and negative
->   counts give no copies; keeping the unused helpers; leaving B14 for the product owner.
-> - **What I overruled:**
->   - Fix order after A1. Claude proposed A2, then A7. I chose A2, A6, A10, then A7, so
->     that older files were read correctly before copy was fixed.
->   - Doubled imported scales (A4). Claude recommended flagging them on load. I rejected
->     it: a correct 1:100 is exactly twice 1:50, so detection gives false positives.
->     Claude's claim that these sheets "can be recognised" was wrong.
->   - Clearing pending changes on cancel (B4). Claude proposed it as a safeguard. I
->     required a failing test first; none failed, so it was not added.
-> - **How each fix was verified:**
->   - A failing test was written from the spec and seen to fail before each fix. Then the
->     full suite was run.
->   - Mutation check: the B4 cancel tests passed on arrival, so the old cancel was put
->     back to show 2 of 5 fail. The same check was done for the copied-array test added
->     with B13.
->   - Upstream source check: the B10 rule and `HasPendingTransaction` were compared with
->     FreeCAD's `main` branch source (fetched 2026-12-05).
->   - Expected numbers were worked out by hand from the geometry, not read from the code.
+I used Claude Code (in VS Code) for most of the hands-on work, and Claude in a separate chat to plan the approach, review its output and write its prompts. I set the working rules in `CLAUDE.md`: one finding at a time, a failing test before any fix, no editing existing tests without saying why, treat zero as a real value, and log everything in `WORKLOG.md`. I ran every commit myself.
 
+**What I used it for.** Reading both codebases and explaining them to me (placements, `comp=True` vs `comp=False`, how undo and recompute work). Writing throwaway scripts to confirm each suspected bug with real numbers before touching code. Writing the failing tests, then the fixes, then running the full suites. Keeping the worklog that this handoff is built from.
+
+**Where it was a clear win.**
+- Before fixing B2 (commit wrote twice), it tested the fix alone in a scratch script and showed undo would then do nothing at all, which is worse than before. So B2 and B3 went in together instead of shipping a regression.
+- When the B4 cancel tests passed on the first run, it put the old cancel code back to prove the tests could actually fail. Two of five did.
+- It checked behaviour against upstream FreeCAD's source instead of guessing (B9, B10, B11, and `HasPendingTransaction`).
+
+**What I rejected or changed.**
+- It proposed clearing pending changes on every cancel as a safeguard. I said only if a test fails without it. None did, and the real cause was fixed properly in B8 instead.
+- For old projects with a doubled imported scale, it recommended flagging them on load. I rejected that because a correct 1:100 is exactly twice 1:50, so the flag would hit good sheets too.
+- I made the product calls myself: the wall-height rule, how to read older files, 0 and negative array counts meaning no copies (different from upstream), and dropping the base when an array and its base are both selected.
+- **One mistake of mine it caught:** my test spec for B10 assumed circular rings always sit at k x the radius from the centre. Its scratch check showed upstream FreeCAD doesn't work that way. I corrected the spec before any test was written.
+
+**What I verified independently.** Every fix started from a test that failed for the right reason, with before and after numbers in the worklog. Expected values in the tests were worked out by hand or by a second method (geometry, placement products), not read back from the code. I re-ran both suites after every change and checked that each commit actually contained what its message said. That check is how I caught e91fb46, which was mislabelled.
 
 
 ## Anything else
