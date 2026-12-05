@@ -4,6 +4,8 @@ Running record of findings, fixes and decisions. Source for HANDOFF.md.
 
 ## Assessment A - takeoff (per-wall height)
 
+**Assessment A status: paused.** Fixed: Findings 1-10 (each with tests; suite 143 of 143). Left: Finding 11 (multiplier check), Finding 12 (a null measurement stops a file loading), `commit_measurement` height validation, a load note for own-height walls with a stale stored area, metric units in the canvas readout, and projects saved with a doubled imported scale (left as is by decision). Details under Unresolved.
+
 ### Findings list (from initial review)
 
 Ordered by how much damage each does to quantities someone orders from. Status is "suspected" (found by reading code) unless stated.
@@ -118,7 +120,7 @@ Ordered by how much damage each does to quantities someone orders from. Status i
 - **Tests added:** `test/recalibrate.test.js`: at 0.1 to 0.2 ft/px, through `repriceSheet` (with and without the old scale) and through `set_sheet_scale`, every role matches a fresh pricing and these numbers: floor 800 SF / 120 LF; voided floor 736 SF / 152 LF; deduct 400 SF; wall following 9 ft 540 SF / 60 LF; 12 ft wall 720 SF / 60 LF; 0 ft wall 0 SF / 60 LF; run 90 LF with `plan_lf` 80 and `vertical_lf` 10; count unchanged; geometry and wall heights unchanged. Recalibrating there and back returns the original numbers, both ways. That test passed before the fix too: the shortcut's error cancels out on the return trip, so it is a guard, not evidence of the bug.
 - **Regressions checked:** Full suite: 134 of 134 pass; existing recalibration tests unchanged. Speed measured by script (see Decisions). The cut-out snapshot is still copied without repricing; that is Finding 5, untouched here.
 - **Shares a cause with:** Finding 5 (recalibration not re-pricing everything it holds).
-- **Commit:** (human fills in)
+- **Commit:** 88c9e05
 
 ### Finding 4: A scale imported from a file's "1:R" header was twice the real scale
 - **Behaviour:** A 10 m x 5 m room on a 1:50 plan measured 538.20 SF (50 m2) when the estimator picked "1:50" from the list, and 2152.78 SF when the scale came from the file's "1:50" header: 4x the area, 2x every length. The imported scale also read back as "1:100".
@@ -130,7 +132,7 @@ Ordered by how much damage each does to quantities someone orders from. Status i
 - **Tests added:** `test/scale.test.js`: for 1:20, 1:50, 1:100 and 1:200, the imported scale equals the picked label exactly and reads back as the same label; a 10 m x 5 m room on a 1:50 plan measures 538.20 SF whether its scale was picked, imported, or calibrated on the room's 10 m side.
 - **Regressions checked:** Full suite: 139 of 139 pass. **Not fixed:** projects that already imported a "1:R" scale saved the doubled value on the sheet. Loading does not re-read the scale, so they keep it and their quantities stay 4x. See Unresolved.
 - **Shares a cause with:** none.
-- **Commit:** (human fills in)
+- **Commit:** 6e9d1ba
 
 ### Finding 5: Deleting a cut-out after a recalibration put back the parent's old-scale area
 - **Behaviour:** A 20 x 20 ft floor (400 SF at 0.1 ft/px) had a 25 SF void cut into it, leaving 375 SF. The sheet was recalibrated to 0.2 ft/px and the cut-out deleted. The floor came back as 400 SF / 80 LF; uncut at the new scale it is 1600 SF / 160 LF. After a second recalibration, to 0.05 ft/px, it still came back as 400 SF instead of 100 SF.
@@ -142,7 +144,7 @@ Ordered by how much damage each does to quantities someone orders from. Status i
 - **Tests added:** `test/recalibrate.test.js`: deleting a cut-out after 0.1 to 0.2 ft/px restores the uncut floor exactly as a fresh pricing at 0.2 gives it (1600 SF / 160 LF), with its outline restored and no void, through `repriceSheet` and through the agent; with no recalibration it restores exactly 400 SF (passed before the fix; a guard); after 0.1 to 0.2 to 0.05 ft/px it restores 100 SF.
 - **Regressions checked:** Full suite: 143 of 143 pass, including the existing `deleteCutout` tests. If the parent is not on the sheet being recalibrated, the snapshot is left as it was, as before; a cut-out is always on its parent's sheet, so this should not arise. Not checked: other ways a parent's worth could change while cut. Its condition does not affect a floor's area, and nothing in this engine moves a floor's corners.
 - **Shares a cause with:** Finding 3 (recalibration not re-pricing everything it holds from geometry).
-- **Commit:** (human fills in)
+- **Commit:** 7b8aaf3
 
 ## Assessment B - cad (preview session)
 
@@ -158,15 +160,19 @@ Ordered by how much damage each does to quantities someone orders from. Status i
 - **Assessment A, how reports name a height's source (Finding 8; set by the human).** Reports say "wall" or "condition". Stored records keep "override" / "condition". Alternative: report the stored value, which reads as jargon on a wall schedule.
 - **Assessment A, units in the agent's measurement list (Finding 8).** `computed` and `height_ft` stay in feet, so the numbers an agent computes with keep one unit. `describe` follows the project's units, like the CSV. Alternative: convert every field, which changes what existing agent callers receive.
 - **Assessment A, recalibration always re-prices from geometry (Finding 3; preferred by the human).** The shortcut that rescaled cached numbers is gone. Speed cost, measured on this development machine by throwaway script: 1,000 shapes x 20 corners, 1.3 ms per recalibration; 5,000 x 50, 9.1 ms; 20,000 x 50, 35.8 ms. That is below what a person notices, on sheets far denser than the demo project. Alternative: a per-role shortcut, rejected because it duplicates the pricer. Not checked: slower machines or the browser.
+- **Assessment A, saved projects with a doubled imported scale (Finding 4; option (a) chosen by the human).** Leave them as saved and document it; the estimator re-sets the scale (see Unresolved). Option (b), flag them on load, rejected: detection is ambiguous. A correctly imported 1:100 is exactly twice 1:50, so "twice a standard ratio" flags good sheets as well as bad ones. Option (c), correct them on load, rejected: loading must never move a stored quantity.
 - **Assessment A, how a wall is cleared.** `clearWallHeight` removes `height_ft`. Alternative: write `null`. Both are distinguishable from 0; removing matches the saved file's "omit when empty" rule.
 
 ## AI suggestions rejected
 
 - **Order of fixes after Finding 1.** Proposed: Finding 2, then Finding 7, then back to the damage order. Human changed it to Finding 2, then 6, then 10, then 7, so that older files are read correctly before copy is fixed, and the load step stops re-pricing zeros first.
+- **Saved projects with a doubled imported scale (Finding 4).** Recommended option (b): flag on load any sheet marked "imported" whose scale is exactly twice a standard 1:R. Human chose (a), leave and document, because the detection gives false positives: a correct 1:100 is exactly twice 1:50. My recommendation had claimed such sheets "can be recognised"; that was wrong.
 
 ## Unresolved
 
-- **Assessment A: saved projects that imported a "1:R" scale still carry the doubled scale** (Finding 4). Their areas stay 4x and lengths 2x after the fix. Known by reading `document.js` (the scale is stored, not re-read). They can be recognised: the sheet's `scale_source` is "imported" and its scale is exactly twice a standard 1:R. Correcting them on load would move stored quantities, which the load rule forbids, so this is the human's decision. Options: (a) leave them and say so in the release notes; (b) on load, flag such sheets in a note and let the estimator confirm a recalibration; (c) correct them silently on load (breaks the load rule). Estimate: (b) about 45 min.
+- **Assessment A: the roll-up's `multiplier || 1` (Finding 11).** A 0 multiplier would bill at x1 if it ever reached the roll-up. Today the load-time repair stops it; not checked whether every other way a multiplier is set (the agent, editing) goes through the same guard. Next step: search every place a multiplier is written, and add a test if one bypasses the guard. Estimate: 20 min.
+
+- **Assessment A: saved projects that imported a "1:R" scale before the Finding 4 fix still carry the doubled scale.** Their areas stay 4x and lengths 2x. Left as is by decision (see Decisions). They cannot be told apart reliably from correct sheets: a correct 1:100 is exactly twice 1:50. **What an estimator should do:** on any sheet whose scale was imported from a 1:R header before this fix, set the scale again (pick the label, import again, or calibrate). Re-setting re-prices the sheet from its geometry (Finding 3). Next step: say this in the release notes. Estimate: 10 min.
 
 - **Assessment A: `commit_measurement` does not check the `height_ft` value.** A negative or non-numeric `height_ft` is stored as the wall's own height and priced at 0 ft, a quietly substituted number. It also marks a floor or a count with a height if given one. Known by reading `api.js`; not tested. Next step: run `height_ft` through the same check as `set_measurement_height` (it is in feet, so without the unit conversion), and refuse it on non-wall roles. Estimate: 20 min.
 
