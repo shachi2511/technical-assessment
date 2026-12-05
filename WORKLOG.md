@@ -482,7 +482,7 @@ Ordered as the human set it: first the owed preview feature, then the array's de
 - **Tests added:** none for the helpers. In the same change: `tests/test_array.py`, `TestReopeningAFile`, "a copied array records its own changes, not its original's". It pins the Finding 9 side effect. The copy starts with no recorded changes; a change on the original does not reach the copy; a change on the copy does not reach the original. It passes now and fails when the pre-Finding-9 early return is put back (throwaway runner).
 - **Regressions checked:** cad suite: 135 of 135 pass. takeoff suite (`npm test`): 143 of 143 pass.
 - **Shares a cause with:** Finding 12 (the selection rule that replaced one helper).
-- **Commit:** (human fills in)
+- **Commit:** a33b4a4
 
 ### Finding 10: A circular array was wrong when its base was away from the origin or turned
 - **Behaviour:** A circular array places copies in rings around a centre. The base is a 10 x 5 rectangle; rings are 50 apart (`RadialDistance`), copies 25 apart.
@@ -508,7 +508,7 @@ Ordered as the human set it: first the owed preview feature, then the array's de
   - Demo scene (`fixtures/demo_scene.py`), run before and after. Grid (`Count` 12) and fan (`Count` 6) are unchanged.
   - **Rings changed.** `Count` stays 22, the base stays at (1200,0,0), and the first ring copy stays at (300,0,0). Before, the other copies sat at scattered distances from the origin (13 distinct values from 300 to 3000; copy [2] at (638.859, -703.648, 0)). After, every ring 1 copy is 300 from the origin and every ring 2 copy 600 (copy [2] at (187.047, 234.549, 0)). The demo's base is off the axis, so its rings are 300 and 600, not 900 and 1800 (see Unresolved, ring collapse).
 - **Shares a cause with:** none. The same frame mistake was already avoided in `polar_placements`.
-- **Commit:** (human fills in)
+- **Commit:** f9f8b00
 
 ## Decisions
 

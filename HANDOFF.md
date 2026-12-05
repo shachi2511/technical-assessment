@@ -133,7 +133,7 @@ undoable step; it takes a snapshot of the document when it opens.
 - Fix: `filter_objects` in `utils.py` drops an object when a selected array is built on it. Scale opts out (see Decisions).
 - Proof: `TestAnArrayAndItsBaseSelectedTogether`, `TestAChainOfArraysSelectedTogether`, `TestPreviewOfAnArrayAndItsBase`.
 
-**B10. A circular array was wrong when its base was off the origin or turned.** Commit: not yet made (see Anything else).
+**B10. A circular array was wrong when its base was off the origin or turned.** Commit f9f8b00.
 - A circular array puts copies in rings around a centre. With the base at (100,0,0) and rings 50 apart, a ring 1 copy sat 61.97 from the axis; it should be 50. With the base turned 90° about X, a copy sat at z = −25 instead of 0.
 - Found by reading code. Confirmed by script, then all 5 new tests failed first.
 - Cause: each copy was turned in its own frame, with the centre only partly converted. This matched the world rule only for a base at the origin, not turned, which is the only case the supplied tests used.
@@ -276,8 +276,8 @@ Changed without being asked:
 | takeoff | 98 | 143, all pass |
 | cad | 75 | 140, all pass |
 
-Both end counts were re-run for this handoff. The cad start count is worked out from
-the worklog: 79 after the first fix, which added 4.
+Both end counts were re-run for this handoff. The start counts are what each suite
+printed before any change ("Ran 75 tests" for cad).
 
 - **Supplied tests:** they still all pass. They missed what the bugs depended on. No test passed the old scale to recalibration, so the faulty shortcut never ran (A3). Circular arrays were tested only with the base at the origin (B10). The preview's commit tests checked only that the session ended and what it selected, not the placements. Its cancel tests checked that objects went back, not their arrays.
 - **Tests I added:** each finding's entry names its tests. Each was written from the spec and run before the fix. Guards that passed before and after are labelled as guards in the worklog.
@@ -391,8 +391,7 @@ Decided where the spec was silent. Who decided is in brackets.
 
 ## Anything else
 
-- **Commit e91fb46's title is misleading.** It reads "circular copies turn about the centre in world coordinates". It actually changed one line of `WORKLOG.md`: Finding 11's commit hash. The B10 fix is in a later commit. `WORKLOG.md` records this under B Finding 10.
-- **Known upstream behaviour:** a circular ring can collapse onto the axis when the base is off-axis (see Unresolved).
-- `WORKLOG.md` leaves the B13 commit blank. `git log` shows it as a33b4a4 ("document unused helpers").
+- **Commit e91fb46's title is misleading.** It reads "circular copies turn about the centre in world coordinates". It only filled in a commit hash in `WORKLOG.md` (Finding 11's). The real B10 fix is f9f8b00. `WORKLOG.md` records this under B Finding 10.
+- **Known upstream behaviour, documented, not changed:** a circular ring can collapse onto the axis when the base is off-axis (see Unresolved).
 - `cad/` mixes real upstream FreeCAD code with pure-Python stand-ins; `cad/README.md` says which is which. `FreeCAD.py` is a stand-in, so behaviour that depends on it (undo, copy) may differ from real FreeCAD.
 - A question for the team: should scaling an array scale its spacing (B14)? Also, can a preview session be left open, or is it always modal?
