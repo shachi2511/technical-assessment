@@ -320,3 +320,65 @@ test("(c) a stored area that the condition's height does not give is kept, follo
   session.set_condition_height({ condition_id: "c-wall", height: 12 });
   assert.equal(session.shape("stale").computed.area_sf, 360, "it follows the condition from the next re-price");
 });
+
+// ---------------------------------------------------------------------------
+// Copy, paste, duplicate, reassign (Finding 7). A wall's own height is a
+// stated fact, not something measured off the drawing: it travels with the
+// wall. Its LENGTH is measured off the drawing and is re-measured on paste.
+// ---------------------------------------------------------------------------
+
+import { copyShape, pasteShapes, duplicateShape, reassignCondition } from "../src/editing.js";
+
+const sheetA = { sheet_id: "A101", dims: { w: 1000, h: 1000 }, feet_per_px: 0.1 };
+const sheetB = { sheet_id: "A102", dims: { w: 1000, h: 1000 }, feet_per_px: 0.2 }; // twice the scale
+const conds = [
+  { id: "c-wall", finish_tag: "P-2", height_ft: 9 },
+  { id: "c-tall", finish_tag: "P-9", height_ft: 14 },
+];
+const own = (h) => setWallHeight(wall(), h, sheetA, conds[0]); // 30 LF on sheet A
+
+const copies = (w) => ({
+  "copy + paste, same sheet": pasteShapes([copyShape(w)], sheetA, conds)[0],
+  "copy + paste, other sheet": pasteShapes([copyShape(w)], sheetB, conds)[0],
+  duplicate: duplicateShape(w, sheetA, conds)[0],
+});
+
+for (const h of [12, 0]) {
+  test(`a ${h} ft wall's own height travels with copy, duplicate and paste`, () => {
+    const entry = copyShape(own(h));
+    assert.equal(entry.height_source, "override", "the clipboard carries the marker");
+    assert.equal(entry.height_ft, h, "the clipboard carries the height, 0 included");
+    for (const [how, made] of Object.entries(copies(own(h)))) {
+      assert.equal(made.height_source, "override", `${how}: marker lost`);
+      assert.equal(made.height_ft, h, `${how}: height lost`);
+      assert.equal(made.computed.area_sf, made.computed.perimeter_lf * h, `${how}: priced at the wrong height`);
+    }
+  });
+}
+
+test("a wall that follows its condition still follows it after a copy", () => {
+  const following = clearWallHeight(own(12), sheetA, conds[0]);
+  for (const [how, made] of Object.entries(copies(following))) {
+    assert.notEqual(made.height_source, "override", `${how}: became an override`);
+    assert.equal(made.height_ft == null, true, `${how}: gained a height of its own`);
+  }
+  const [made] = pasteShapes([copyShape(following)], sheetA, conds);
+  const res = changeConditionHeight(conds, [made], "c-wall", 10, [sheetA]);
+  assert.equal(res.shapes[0].computed.area_sf, 300, "re-flows with the condition: 30 LF x 10 ft");
+});
+
+test("pasting onto a sheet at twice the scale re-measures the length and keeps the stated height", () => {
+  const [made] = pasteShapes([copyShape(own(12))], sheetB, conds);
+  assert.equal(made.computed.perimeter_lf, 60, "length re-measured: 30 LF becomes 60 LF");
+  assert.equal(made.height_ft, 12, "height is not measured off the drawing");
+  assert.equal(made.computed.area_sf, 720, "60 LF x 12 ft");
+});
+
+test("reassigning a wall to another condition keeps its own height", () => {
+  const twelve = reassignCondition(own(12), "c-tall", sheetA, conds);
+  assert.equal(twelve.height_source, "override");
+  assert.equal(twelve.computed.area_sf, 360, "30 LF x its own 12 ft, not the new condition's 14 ft");
+  const zero = reassignCondition(own(0), "c-tall", sheetA, conds);
+  assert.equal(zero.height_source, "override");
+  assert.equal(zero.computed.area_sf, 0, "its own 0 ft, not the new condition's 14 ft");
+});

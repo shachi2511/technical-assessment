@@ -17,7 +17,7 @@ Ordered by how much damage each does to quantities someone orders from. Status i
 5. **Deleting a cut-out after a recalibration puts back the old-scale area.** A cut-out is a deduct merged into its parent floor area. It keeps a frozen copy of the parent's pre-cut numbers, and `repriceSheet` copies that snapshot without repricing it. Confirmed.
    - **How confirmed:** throwaway script, full re-measure path (so Finding 3 is not involved). Parent before the cut at 0.1 ft/px: 400 SF. Recalibrated to 0.2 ft/px, then the cut-out deleted: got 400 SF, should be 1600 SF. The script was throwaway; this finding gets a permanent test when it is fixed.
 6. **A real 0 SF wall is repriced every time the project loads.** `needsMetrics` in `pricing.js` treats a wall with 0 area as never priced, so `healDocument` reprices it. Combined with Finding 1, it comes back at the condition's height. **Fixed** (see Finding 6 below).
-7. **Copy, paste and duplicate drop a 0 ft wall height.** `copyShape` and `pasteShapes` in `editing.js` copy `height_ft` only when it is nonzero, and never copy `height_source`. **Made worse by the Finding 1 fix; confirmed.** A duplicated 12 ft wall now prices at the condition's 9 ft (see Finding 1, Regressions checked).
+7. **Copy, paste and duplicate drop a 0 ft wall height.** `copyShape` and `pasteShapes` in `editing.js` copy `height_ft` only when it is nonzero, and never copy `height_source`. **Made worse by the Finding 1 fix; confirmed.** A duplicated 12 ft wall now prices at the condition's 9 ft (see Finding 1, Regressions checked). **Fixed** (see Finding 7 below).
 8. **Reports quote a different height from the one the area used.** The CSV wall schedule and the agent's `list_measurements` always show the condition's height. `measurementBreakdown` and `describeShape` each use their own fallback rule. None of them say whether the height came from the condition or the wall. Suspected.
 9. **The agent cannot set a wall to 0 ft.** `set_measurement_height` in `api.js` rejects 0. `commit_measurement` turns `height_ft: null` into an override. The metres-to-feet conversion is copied inline when it should use `units.js`. Suspected.
 10. **Older projects: what a wall with no `height_source` means is undecided.** The interpretation must keep every stored quantity unchanged on load. **Fixed** with Option 1 (see Finding 10 below and Decisions).
@@ -72,6 +72,18 @@ Ordered by how much damage each does to quantities someone orders from. Status i
 - **Shares a cause with:** Findings 1, 2, 6.
 - **Commit:** (human fills in)
 
+### Finding 7: Copy, paste and duplicate lost a wall's own height
+- **Behaviour:** A 12 ft wall, copied and pasted onto a sheet at twice the scale, came out at 540 SF (60 LF x the condition's 9 ft); it should be 720 SF (60 LF x 12 ft). On the same sheet, a duplicated 12 ft wall priced at 270 SF instead of 360 SF (see Finding 1). A 0 ft wall lost its height on every copy.
+- **How found:** Reading code (`copyShape` and `pasteShapes` in `editing.js` carried `height_ft` only when nonzero, and never `height_source`). Made worse by the Finding 1 fix and confirmed by script there.
+- **How confirmed:** `test/wall-height.test.js`. Before the fix, 3 tests failed: the clipboard entry for a 12 ft wall and for a 0 ft wall had no `height_source`; the 12 ft wall pasted onto the 2x sheet priced at 540 SF (should be 720). After the fix all pass.
+- **Root cause:** Copy was written when a wall's height lived only on its condition. The new fields were bolted on with a "nonzero means present" check, and the marker that now decides the price was never added.
+- **Fix:** `editing.js`: one helper, `wallHeightFields`, used by both `copyShape` and `pasteShapes`. It carries `height_source` whenever present, and `height_ft` when the wall is marked as having its own height, 0 included. Both had to change: copy builds the clipboard entry and paste builds the new wall from it, and each picked fields with its own nonzero check. Length is still re-measured on paste, as before. Duplicate is copy then paste, so it needed no change.
+- **Alternatives considered:** Copy `height_ft` whenever it is not null. Rejected: a wall marked "condition" may carry a leftover `height_ft` (allowed since Finding 1), and copying it spreads a number that means nothing. Carrying only what the marker says keeps the copy exactly as meaningful as the original.
+- **Tests added:** `test/wall-height.test.js`: a 12 ft and a 0 ft wall keep `height_source` and `height_ft` through copy, paste on the same sheet, paste on another sheet and duplicate, and each copy's area is its length x its own height; a wall following its condition stays following after copy, paste and duplicate (30 LF re-flows to 300 SF at 10 ft); a 12 ft wall pasted onto a sheet at twice the scale measures 60 LF and 720 SF; reassigning a 12 ft and a 0 ft wall to a 14 ft condition keeps 360 SF and 0 SF. The following-wall and reassign tests passed before the fix; they guard it.
+- **Regressions checked:** Full suite: 121 of 121 pass. Floors and other non-wall shapes gain no height fields on copy (existing copy tests pass). A wall held in memory with `height_ft` and no marker loses that `height_ft` on copy. It was already priced at its condition's height (Finding 1 rule), and a loaded file never holds such a wall (Finding 10), so no number moves.
+- **Shares a cause with:** Findings 1, 2 (`height_source` not carried), 9 (0 treated as absent).
+- **Commit:** (human fills in)
+
 ## Assessment B - cad (preview session)
 
 ### Findings list (from initial review)
@@ -91,7 +103,7 @@ Ordered by how much damage each does to quantities someone orders from. Status i
 
 ## Unresolved
 
-- **Assessment A: wall overrides are lost on copy** (Finding 7, made worse by the Finding 1 fix). A duplicated 12 ft wall prices at 270 SF instead of 360 SF. Known from a throwaway script. Next step: fix next. Estimate: 20-30 min.
+- **Assessment A: wall overrides were lost on copy.** Resolved by Finding 7.
 - **Assessment A: a misspelled `height_source` in a file dropped the whole wall on load.** Resolved by Finding 10: the wall is kept, the value is read as absent, and a note names it. Test: "a misspelled height marker no longer drops the wall; it is read as no marker, with a note".
 - **Assessment A: a wall with its own height whose stored area differs from length x that height loads with no note.** Example: a 12 ft wall stored at 300 SF instead of 360 SF would move at its next re-price without warning. Known by reading `migrateWallHeight`; not tested. Next step: extend the stale-area note to override walls, if the human wants it. Estimate: 15 min.
 - **Assessment A: a null measurement in a file stops the project loading** (Finding 12). Known from a throwaway script. Next step: drop it with a note, like other malformed measurements. Estimate: 15 min.

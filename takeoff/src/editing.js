@@ -10,6 +10,16 @@ import { priceShape } from "./pricing.js";
 import { mintId } from "./model.js";
 
 /**
+ * A wall's own height is a stated fact, not measured off the drawing, so it
+ * travels with the wall: the marker always, and the height when the marker
+ * says the wall has its own -- 0 included.
+ */
+const wallHeightFields = (src) => ({
+  ...(src.height_source !== undefined ? { height_source: src.height_source } : {}),
+  ...(src.height_source === "override" ? { height_ft: src.height_ft } : {}),
+});
+
+/**
  * Lift a shape onto the clipboard. The clipboard entry is deliberately not a
  * whole shape: ids, provenance and cut-out links do not travel with a copy.
  */
@@ -22,7 +32,7 @@ export function copyShape(shape) {
     verts_norm_voids: (shape.verts_norm_voids || []).map((r) => r.map((v) => [...v])),
     label: shape.label,
     from_sheet: shape.sheet_id,
-    ...(shape.height_ft ? { height_ft: shape.height_ft } : {}),
+    ...wallHeightFields(shape),
     ...(shape.rise_ft != null ? { rise_ft: shape.rise_ft } : {}),
     ...(shape.drop_ft != null ? { drop_ft: shape.drop_ft } : {}),
   };
@@ -58,7 +68,7 @@ export function pasteShapes(clipboard, target, conditions, offset = 0.03) {
       verts_norm: verts,
       ...(voids.length ? { verts_norm_voids: voids } : {}),
       ...(entry.label ? { label: entry.label } : {}),
-      ...(entry.height_ft ? { height_ft: entry.height_ft } : {}),
+      ...wallHeightFields(entry),
       ...(entry.rise_ft != null ? { rise_ft: entry.rise_ft } : {}),
       ...(entry.drop_ft != null ? { drop_ft: entry.drop_ft } : {}),
       origin: { method: "manual", copied: true },
