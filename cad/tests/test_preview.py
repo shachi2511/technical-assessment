@@ -4,6 +4,7 @@ These cover what the session already does. The feature is not finished --
 see TASK_SPECIFICATION.md.
 """
 
+import math
 import unittest
 
 from tests import _path  # noqa: F401
@@ -12,6 +13,7 @@ import FreeCAD as App
 
 from draftfunctions.move import move
 from draftfunctions.preview import PreviewSession, begin_preview
+from draftmake.make_array import make_ortho_array
 from draftmake.make_wire import make_rectangle
 from draftutils import gui_utils
 
@@ -121,6 +123,65 @@ class TestPreviewSession(unittest.TestCase):
     def test_a_session_over_one_object_is_accepted_without_a_list(self):
         s = begin_preview(self.a)
         self.assertEqual(s.objects, [self.a])
+
+
+class TestASessionHoldsOneTransformation(unittest.TestCase):
+    """Spec: a session holds one transformation, not a history of them.
+    Setting a new one replaces the last; dragging a handle back and forth
+    must not accumulate."""
+
+    def setUp(self):
+        self.doc = App.newDocument("one_transform")
+        App.ActiveDocument = self.doc
+        # off the origin and turned, so "the original" is not the identity
+        self.start = App.Placement(App.Vector(5, 2, 0), App.Rotation(App.Vector(0, 0, 1), 15))
+        self.a = make_rectangle(10, 5, doc=self.doc)
+        self.a.Placement = self.start
+        self.doc.recompute()
+
+    def test_move_10_then_move_10_shows_a_move_of_10(self):
+        s = begin_preview(self.a)
+        s.move(App.Vector(10, 0, 0))
+        s.move(App.Vector(10, 0, 0))
+        self.assertTrue(self.a.Placement.Base.isEqual(App.Vector(15, 2, 0), 1e-9),
+                        self.a.Placement)
+
+    def test_move_10_then_move_0_shows_the_original_placement_exactly(self):
+        s = begin_preview(self.a)
+        s.move(App.Vector(10, 0, 0))
+        s.move(App.Vector(0, 0, 0))
+        self.assertEqual(self.a.Placement.Base.x, self.start.Base.x)
+        self.assertEqual(self.a.Placement.Base.y, self.start.Base.y)
+        self.assertEqual(self.a.Placement.Base.z, self.start.Base.z)
+        self.assertEqual(self.a.Placement.Rotation.Q, self.start.Rotation.Q)
+
+    def test_move_then_rotate_shows_only_the_rotation(self):
+        s = begin_preview(self.a)
+        s.move(App.Vector(10, 0, 0))
+        s.rotate(90, App.Vector(0, 0, 0), App.Vector(0, 0, 1))
+        turn = App.Placement(App.Vector(), App.Rotation(App.Vector(0, 0, 1), 90))
+        want = turn * self.start  # (5, 2) turned a quarter about the origin is (-2, 5)
+        self.assertTrue(want.Base.isEqual(App.Vector(-2, 5, 0), 1e-9))
+        self.assertTrue(self.a.Placement.isSame(want, 1e-9), self.a.Placement)
+
+    def test_an_array_on_a_previewed_base_shows_only_the_latest_transform(self):
+        base = make_rectangle(4, 4, doc=self.doc)
+        arr = make_ortho_array(base, v_x=App.Vector(50, 0, 0), n_x=2, n_y=1, n_z=1,
+                               doc=self.doc)
+        s = begin_preview(base)
+
+        def copies():
+            return [(round(p.Base.x, 9), round(p.Base.y, 9), round(p.Base.z, 9),
+                     round(math.degrees(p.Rotation.Angle), 9)) for p in arr.PlacementList]
+
+        s.move(App.Vector(10, 0, 0))
+        self.assertEqual(copies(), [(10, 0, 0, 0), (60, 0, 0, 0)])
+        s.move(App.Vector(10, 0, 0))
+        self.assertEqual(copies(), [(10, 0, 0, 0), (60, 0, 0, 0)])
+        s.rotate(90, App.Vector(0, 0, 0), App.Vector(0, 0, 1))
+        # base turned in place at the origin; ortho intervals stay on world X
+        self.assertEqual(copies(), [(0, 0, 0, 90), (50, 0, 0, 90)])
+        self.assertEqual(arr.Count, 2)
 
 
 class TestOneObjectIsASetOfOne(unittest.TestCase):

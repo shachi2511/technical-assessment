@@ -64,11 +64,16 @@ class PreviewSession:
 
     # -- driving the preview ----------------------------------------------
     def set_transform(self, placement):
-        """Show `placement`, applied in global coordinates, over the set."""
+        """Show `placement`, applied in global coordinates, over the set.
+
+        A session holds one transformation: this one REPLACES the last, so
+        every placement is computed from the one the object had when the
+        session opened, never from what the previous preview left behind.
+        """
         self._check_active()
         self.transform = App.Placement(placement)
         for obj in self._targets:
-            obj.Placement = self.transform * obj.Placement
+            obj.Placement = self.transform * self.original_placement(obj)
         self.document.recompute()
         return self
 

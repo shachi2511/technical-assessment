@@ -152,7 +152,7 @@ Ordered by how much damage each does to quantities someone orders from. Status i
 
 Ordered as the human set it: first the owed preview feature, then the array's derived state, then the rest. Numbers come from two throwaway scripts run on 2026-12-05, before any change. The scripts were not kept; each finding gets a permanent test when it is fixed. A **placement** is an object's position plus rotation. **Derived state** is what the document computes rather than the user setting, such as an array's `Count` and `PlacementList` (one placement per copy). **`props_changed`** is the list an object keeps of properties changed since its last rebuild. When that list holds only `Placement`, the rebuild is skipped.
 
-1. **A preview stacks each new transformation on the last one.** Previewing a move of 10, then a move of 10, shows the object at x = 20; it should show 10. A later move of 0 leaves it at 20; it should go back to 0. `set_transform` in `preview.py` applies the new transformation to the current placement, not to the placement the object had when the session opened. Confirmed.
+1. **A preview stacks each new transformation on the last one.** Previewing a move of 10, then a move of 10, shows the object at x = 20; it should show 10. A later move of 0 leaves it at 20; it should go back to 0. `set_transform` in `preview.py` applies the new transformation to the current placement, not to the placement the object had when the session opened. Confirmed. **Fixed** (see Finding 1 below).
 2. **Commit writes a different result from the one shown.** A previewed move of 10 is committed as 20. A previewed 90° rotation is committed as 180°. `commit` applies the transformation again on top of the preview. Confirmed.
 3. **Undo after a commit returns to the preview, not to the state before the session.** After committing a move of 10, undo leaves the object at x = 10; it should be at 0. `commit` takes the undo snapshot (a copy of the document taken when a transaction opens) after the preview has already moved the objects. Confirmed.
 4. **Cancel leaves objects downstream of the preview wrong.** These are objects built from the previewed ones, such as an array built on a previewed base.
@@ -199,6 +199,27 @@ Ordered as the human set it: first the owed preview feature, then the array's de
   - The scene starts objects off the origin and turned, so a wrong-frame transform would show.
 - **Regressions checked:** Full suite: 79 of 79 pass, including the existing selection test (`[a, b]` after commit). **Behaviour change:** previewing `[group]` no longer moves the group's own placement. Nothing in the tests relied on it, and Draft `move` never did it.
 - **Shares a cause with:** none.
+- **Commit:** c3258d6
+
+### Finding 1: Each new preview was added on top of the last one
+- **Behaviour:** An object starts at (5,2,0), turned 15°.
+  - Two previewed moves of 10 showed it at x = 25; it should be 15.
+  - A move of 10 followed by a move of 0 left it at 15; it should go back to 5.
+  - A move followed by a 90° rotation showed (−2,15,0); it should be (−2,5,0): the rotation alone.
+  - An array (2 copies, 50 apart) on a previewed base showed its copies at 20 and 70 after the second move; they should be at 10 and 60.
+  - Dragging a handle back and forth drifted further with every step.
+- **How found:** Reading `set_transform` in `preview.py`; confirmed by throwaway script (see the findings list).
+- **How confirmed:** `tests/test_preview.py`, class `TestASessionHoldsOneTransformation`. Before the fix, all 4 tests failed with the numbers above. After the fix all 4 pass.
+- **Root cause:** `set_transform` was written as if it would be called once per session. Each call applied the new transformation to the object's current placement. That placement already held the previous preview. The spec says a session holds one transformation, so a new one must replace the old.
+- **Fix:** `preview.py`, `set_transform` only. Each object's placement is now the new transformation applied to the placement it had when the session opened. It is applied in world coordinates (`T * original`). The document then recomputes, so arrays and other downstream objects follow. `commit` still applies the transformation a second time; that is Finding 2, not touched here.
+- **Alternatives considered:** Undo the previous transformation first (apply the inverse of the old T, then the new T). Rejected: each step adds rounding error, so after many drags the result would no longer equal the original exactly. Computing from the stored original is exact. A move of 0 gives back the original bit for bit; the test checks with exact equality.
+- **Tests added:** `TestASessionHoldsOneTransformation`:
+  - "move 10 then move 10 shows a move of 10".
+  - "move 10 then move 0 shows the original placement exactly": every coordinate and the rotation compared without tolerance.
+  - "move then rotate shows only the rotation": compared with the 90° turn applied to the original.
+  - "an array on a previewed base shows only the latest transform": the copies after each step: (10,0,0) and (60,0,0), the same again, then (0,0,0) and (50,0,0) turned 90°. `Count` stays 2.
+- **Regressions checked:** Full suite: 83 of 83 pass. Commit behaves as before: it still applies the transformation twice (Finding 2). Its existing tests check only that the session ends and what it selects. Not checked: commit's numbers, which Finding 2 covers.
+- **Shares a cause with:** Finding 2 (both treat the current placement as the starting point).
 - **Commit:** (human fills in)
 
 ## Decisions
@@ -215,7 +236,7 @@ Ordered as the human set it: first the owed preview feature, then the array's de
 - **Assessment B, an array and its base selected together (Finding 12; decided by the human).** Drop the base; the array's own move stays. Why: moving the array's own placement moves the whole pattern as one piece. Rotating the base alone turns each copy in place while the pattern stays on the world axes. The rule is narrow: a base is dropped only when its array is also in the selection. Previewing or moving a base alone stays allowed. Alternative: drop the array's own move. Rejected: a rotation would then turn each copy in place, not the pattern.
 - **Assessment B, a polar array with 0 copies (Finding 6; decided by the human; assumption to confirm).** `NumberPolar` 0 derives no elements: `Count` 0, empty `PlacementList`, empty shape. This follows the spec: "an array that derives no elements has derived an answer". Alternative: 0 means "just the base", as upstream FreeCAD returns. To confirm with whoever owns the product.
 - **Assessment B, where a circular array's centre and axis live (Finding 10; requested by the human, decided on evidence).** Rule: each copy is the base shifted by the ring radius, then turned about `Center` and `Axis` read in world coordinates. Evidence:
-  - Upstream FreeCAD's `circ_placements` turns each copy with `rotate(center, axis, angle, comp=True)`, which reads the centre in world coordinates. That is the same call style as its `polar_placements`. Fetched from FreeCAD `main` on 2026-12-05.
+  - Upstream FreeCAD's `circ_placements` turns each copy with `rotate(center, axis, angle, comp=True)`, which reads the centre in world coordinates. That is the same call style as its `polar_placements`. Source: `https://raw.githubusercontent.com/FreeCAD/FreeCAD/main/src/Mod/Draft/draftobjects/array.py`, branch `main`, fetched 2026-12-05. A branch moves over time, so no commit was pinned; not checked against a tagged release.
   - Both array types share one `Center` property: "The 'Axis' passes through this point". Here `polar_placements` reads it in world coordinates (its own comment says so).
   - `AxisReference` supplies the centre and axis from another object's placement, in world coordinates.
   - The local code instead turns each copy in its own frame, after a hand-made frame conversion. A throwaway script showed it matches no single rule: world, centre-as-offset-from-base, or the whole pattern carried by the base placement. It matches the world rule only when the base is not turned about X or Y and sits at the origin.
