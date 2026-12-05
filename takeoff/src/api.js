@@ -16,8 +16,31 @@ import { setWallHeight, clearWallHeight, changeConditionHeight, duplicateShape }
 import { buildTakeoffDocument, parseTakeoffDocument, healDocument } from "./document.js";
 import { scaleFromLabel, scaleFromCalibration, scaleFromRatio, describeScale } from "./scale.js";
 import { mintId } from "./model.js";
+import { heightInputToFeet, heightUnit } from "./units.js";
 
 export class UserError extends Error {}
+
+/**
+ * A height the agent typed, in the project's display units, as internal
+ * feet. 0 is a height. Missing, blank, non-numeric, non-finite and negative
+ * values are refused: none of them may quietly become a number.
+ */
+function heightArgToFeet(height, units, what) {
+  const unit = heightUnit(units) === "m" ? "metres" : "feet";
+  if (height === undefined || height === null ||
+      (typeof height === "string" && height.trim() === "")) {
+    throw new UserError(`Provide ${what} in ${unit}.`);
+  }
+  const n = typeof height === "number" ? height
+    : typeof height === "string" ? Number(height.trim())
+    : NaN;
+  if (!Number.isFinite(n) || n < 0) {
+    throw new UserError(
+      `${what[0].toUpperCase()}${what.slice(1)} must be a number of ${unit}, 0 or more; got ${JSON.stringify(height) ?? String(height)}.`,
+    );
+  }
+  return heightInputToFeet(n, units);
+}
 
 /** An in-memory project the tools operate on. */
 export class Session {
@@ -107,7 +130,8 @@ export class Session {
       measure_role,
       verts_norm,
       ...(label ? { label } : {}),
-      ...(height_ft !== undefined ? { height_ft, height_source: "override" } : {}),
+      // null means "not given", exactly like omitting it; 0 is a height
+      ...(height_ft != null ? { height_ft, height_source: "override" } : {}),
       origin: { method: "agent_v1", actor: "agent", reviewed: false },
     };
     shape.computed = priceShape(shape, sheet.dims, sheet.feet_per_px, cond);
@@ -122,8 +146,7 @@ export class Session {
     const shape = this.shape(shape_id);
     const sheet = this.sheet(shape.sheet_id);
     const cond = this.condition(shape.condition_id);
-    if (!height) throw new UserError("Provide a wall height.");
-    const feet = this.units === "metric" ? Number(height) / 0.3048 : Number(height);
+    const feet = heightArgToFeet(height, this.units, "a wall height");
     const next = setWallHeight(shape, feet, sheet, cond);
     this.shapes = this.shapes.map((s) => (s.id === shape_id ? next : s));
     return { id: shape_id, computed: next.computed };
@@ -141,7 +164,7 @@ export class Session {
 
   set_condition_height({ condition_id, height }) {
     this.condition(condition_id);
-    const feet = this.units === "metric" ? Number(height) / 0.3048 : Number(height);
+    const feet = heightArgToFeet(height, this.units, "a condition height");
     const res = changeConditionHeight(this.conditions, this.shapes, condition_id, feet, this.sheets);
     this.conditions = res.conditions;
     this.shapes = res.shapes;

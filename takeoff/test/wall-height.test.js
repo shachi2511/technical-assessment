@@ -501,3 +501,86 @@ test("in metric, the CSV and the readout quote length, height and area all in me
     close(Number(L) * Number(H), Number(A), 0.05, `${label}: metric readout L x H vs area`);
   }
 });
+
+// ---------------------------------------------------------------------------
+// The agent tool surface (Finding 9). The agent sets heights in the project's
+// display units; 0 is a height; anything that is not a non-negative number is
+// refused with a UserError naming what to change, and the wall is left alone.
+// ---------------------------------------------------------------------------
+
+import { UserError } from "../src/api.js";
+
+// one 30 LF wall following a 9 ft condition
+const agentWall = (units = "imperial") => {
+  const s = new Session({
+    units,
+    sheets: [{ sheet_id: "A101", dims: { w: 1000, h: 1000 }, feet_per_px: 0.1 }],
+    conditions: [{ id: "c-wall", finish_tag: "P-2", height_ft: 9 }],
+    shapes: [],
+  });
+  const { id } = s.commit_measurement({
+    sheet_id: "A101", condition_id: "c-wall", measure_role: "surface_area",
+    verts_norm: [[0.1, 0.1], [0.4, 0.1]],
+  });
+  return { s, id };
+};
+
+test("set_measurement_height accepts 0: 0 SF of wall, length kept", () => {
+  const { s, id } = agentWall();
+  const res = s.set_measurement_height({ shape_id: id, height: 0 });
+  assert.deepEqual(res.computed, { area_sf: 0, perimeter_lf: 30 });
+  assert.equal(s.shape(id).height_source, "override");
+  assert.equal(s.shape(id).height_ft, 0);
+});
+
+test("set_measurement_height refuses what is not a height, with a UserError, and leaves the wall alone", () => {
+  const bad = {
+    negative: -1, empty: "", blank: "   ", "non-numeric": "abc", NaN: NaN,
+    Infinity: Infinity, null: null, true: true,
+  };
+  for (const [what, height] of Object.entries(bad)) {
+    const { s, id } = agentWall();
+    const before = s.shape(id);
+    assert.throws(() => s.set_measurement_height({ shape_id: id, height }),
+      (e) => e instanceof UserError && /height/i.test(e.message), `${what} must be refused with a UserError`);
+    assert.equal(s.shape(id), before, `${what}: the wall must not change`);
+  }
+  const { s, id } = agentWall();
+  assert.throws(() => s.set_measurement_height({ shape_id: id }), UserError, "missing must be refused");
+});
+
+test("in a metric project the agent sets heights in metres and the engine stores feet", () => {
+  const { s, id } = agentWall("metric");
+  s.set_measurement_height({ shape_id: id, height: 3.6576 }); // 12 ft
+  assert.ok(Math.abs(s.shape(id).height_ft - 12) < 1e-9, `stored ${s.shape(id).height_ft} ft`);
+  assert.equal(s.shape(id).computed.area_sf, 360);
+
+  s.set_measurement_height({ shape_id: id, height: 0 });
+  assert.equal(s.shape(id).height_ft, 0);
+
+  const other = agentWall("metric");
+  const res = other.s.set_condition_height({ condition_id: "c-wall", height: 3.048 }); // 10 ft
+  assert.ok(Math.abs(other.s.condition("c-wall").height_ft - 10) < 1e-9);
+  assert.ok(Math.abs(res.height_ft - 10) < 1e-9);
+  assert.equal(other.s.shape(other.id).computed.area_sf, 300, "the following wall re-prices at 10 ft");
+});
+
+test("commit_measurement: height_ft 0 is a 0 ft wall; omitted or null follows the condition", () => {
+  const { s } = agentWall();
+  const add = (extra) => s.shape(s.commit_measurement({
+    sheet_id: "A101", condition_id: "c-wall", measure_role: "surface_area",
+    verts_norm: [[0.1, 0.1], [0.4, 0.1]], ...extra,
+  }).id);
+
+  const zero = add({ height_ft: 0 });
+  assert.equal(zero.height_source, "override");
+  assert.equal(zero.height_ft, 0);
+  assert.deepEqual(zero.computed, { area_sf: 0, perimeter_lf: 30 });
+
+  for (const [what, extra] of [["omitted", {}], ["null", { height_ft: null }]]) {
+    const w = add(extra);
+    assert.notEqual(w.height_source, "override", `${what}: must follow the condition`);
+    assert.equal(w.height_ft == null, true, `${what}: must not carry a height`);
+    assert.equal(w.computed.area_sf, 270, `${what}: 30 LF x the condition's 9 ft`);
+  }
+});
