@@ -97,7 +97,10 @@ export function setWallHeight(shape, heightFt, sheet, cond) {
 /** Put a wall back on its condition's height. */
 export function clearWallHeight(shape, sheet, cond) {
   if (shape.measure_role !== "surface_area") return shape;
-  const next = { ...shape, height_ft: 0, height_source: "condition" };
+  // Drop the wall's own height outright. Writing 0 here would leave a record
+  // that reads like a stated 0 ft wall; "no height of its own" is absence.
+  const { height_ft: _dropped, ...rest } = shape;
+  const next = { ...rest, height_source: "condition" };
   return { ...next, computed: priceShape(next, sheet.dims, sheet.feet_per_px, cond) };
 }
 

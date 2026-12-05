@@ -39,13 +39,18 @@ export function linearVerticalFt(shape, cond) {
  * The height, in feet, that a wall (surface_area) measurement is quantified
  * at.
  *
- * A wall takes its condition's height by default. A wall may also carry a
- * height of its own -- see `height_ft` / `height_source` on the shape record
- * in `model.js`.
+ * A wall with `height_source: "override"` is priced at its own `height_ft`,
+ * exactly -- 0 included: a stated zero means zero wall area, never a
+ * fallback. Anything else (including a record with no `height_source`)
+ * follows the condition's height. See the shape record in `model.js`.
  */
 export function wallHeightFt(shape, cond) {
-  const own = Number(shape?.height_ft);
-  return own || Number(cond?.height_ft) || 0;
+  if (shape?.height_source === "override") {
+    const own = numOrNull(shape.height_ft);
+    return own != null && own >= 0 ? own : 0;
+  }
+  const dflt = numOrNull(cond?.height_ft);
+  return dflt != null && dflt >= 0 ? dflt : 0;
 }
 
 /**
