@@ -9,7 +9,7 @@ Running record of findings, fixes and decisions. Source for HANDOFF.md.
 Ordered by how much damage each does to quantities someone orders from. Status is "suspected" (found by reading code) unless stated.
 
 1. **A wall set to 0 ft is priced at its condition's height.** `wallHeightFt` in `pricing.js` ignores `height_source` and treats 0 as "no height". Everything that prices a wall inherits this: the line-by-line breakdown, a condition height change, moving a wall to another condition, and recalibration. `clearWallHeight` has the same cause: it stores "no height" as `height_ft: 0`, so "no height of its own" and "a height of zero" cannot be told apart. Fix both together. **Fixed** (see Finding 1 below).
-2. **Save and reload loses where a wall's height came from.** `height_source` is missing from the list of shape fields that are saved (`SHAPE_KEYS` in `document.js`). **Made worse by the Finding 1 fix; confirmed.** A 12 ft wall reloads as a wall that follows its condition, so the next condition change re-prices it (see Finding 1, Regressions checked).
+2. **Save and reload loses where a wall's height came from.** `height_source` is missing from the list of shape fields that are saved (`SHAPE_KEYS` in `document.js`). **Fixed** (see Finding 2 below).
 3. **Recalibrating through the agent gets floor areas wrong.** The quick path in `repriceSheet` (`recalibrate.js`) multiplies area by the scale ratio when it should multiply by the ratio squared. The agent's `set_sheet_scale` always takes this path once a sheet has a scale. The same path also scales a run's vertical legs (the fixed rise and drop a run can carry), which do not change with scale. Confirmed.
    - **How confirmed:** throwaway script, sheet recalibrated from 0.1 to 0.2 ft/px. Floor 20 x 10 ft: before 200 SF, got 400 SF, should be 800 SF. Run of 40 LF plan + 10 ft legs: before 50 LF, got 100 LF, should be 90 LF; `plan_lf` got 40, should be 80. The script was throwaway; this finding gets a permanent test when it is fixed.
 4. **A scale read from an imported file's "1:R" header is twice the real scale.** `scaleFromRatio` in `scale.js` divides by points per inch where it should divide by pixels per inch. Areas come out 4x. Confirmed.
@@ -35,6 +35,18 @@ Ordered by how much damage each does to quantities someone orders from. Status i
 - **Shares a cause with:** Findings 2, 6, 7, 8, 9 (0 treated as absence, or `height_source` not carried).
 - **Commit:** (human fills in)
 
+### Finding 2: Save and reload lost where a wall's height came from
+- **Behaviour:** A wall set to 12 ft reloaded without its "own height" marker (`height_source`). The next condition change, to 10 ft, re-priced it from 360 SF to 300 SF. A 0 ft wall was worse: the load step re-priced it at the condition's 9 ft. Three walls totalling 630 SF came back as 900 SF after two save/load cycles.
+- **How found:** Reading code (`SHAPE_KEYS` in `document.js` lists the shape fields that are saved and loaded; `height_source` was not in it). Made worse by the Finding 1 fix and confirmed by script there.
+- **How confirmed:** Three tests in `test/wall-height.test.js` failed before the fix: the reloaded 12 ft wall had no `height_source`; after reload and a condition change to 10 ft it showed 300 SF (should be 360); two reloads turned the 630 SF total into 900 SF. All three pass after the fix.
+- **Root cause:** The list of saved fields was written before the feature and was not updated when `height_source` was added to the record. Saving and loading both use the same list, so the field was dropped in both directions.
+- **Fix:** `document.js`: added `height_source` to `SHAPE_KEYS`. That one list controls both saving and loading. Fields that are absent are still omitted, so a file with no wall heights is written exactly as before.
+- **Alternatives considered:** Work out the marker on load from whether `height_ft` is present. Rejected: it cannot tell a cleared wall that kept a stray `height_ft` from an override, and that guess is the Finding 10 decision.
+- **Tests added:** `test/wall-height.test.js`: save then load keeps `height_source` and `height_ft` for a 12 ft wall, a 0 ft wall and a cleared wall, and their areas (360, 0 with 30 LF, 270 SF); after reload, a condition change to 10 ft moves only the cleared wall (to 300 SF); save, load, save, load gives the same report, the same saved file and the same per-wall numbers. All go through JSON text, as a real file does.
+- **Regressions checked:** Full suite: 106 of 106 pass. The demo project (no wall height fields) loads with no shape gaining `height_source` (checked by script). **New side effect, not fixed:** the load-time shape check rejects an unknown `height_source`. It never ran before because the field was stripped first. A file with `"height_source": "OVERRIDE"` now drops that wall with a note "Dropped a measurement" (checked by script: 8 of 9 shapes loaded). Before, the wall loaded and the bad value was ignored. See Unresolved.
+- **Shares a cause with:** Finding 1 (made it visible), Finding 6 (the load step re-pricing a 0 SF wall), Finding 10.
+- **Commit:** (human fills in)
+
 ## Assessment B - cad (preview session)
 
 ### Findings list (from initial review)
@@ -42,10 +54,12 @@ Ordered by how much damage each does to quantities someone orders from. Status i
 ## Decisions
 
 - **Assessment A, wall height rule (decided by the human).** `height_source: "override"` means use `height_ft` exactly, 0 included. Anything else, including no `height_source`, means use the condition's height. Alternative: treat any `height_ft` as an override (the old behaviour), which cannot tell a cleared wall from a 0 ft wall.
+- **Assessment A, the Finding 1 rule partly decides Finding 10; may need revisiting.** The Finding 1 rule prices a wall with no `height_source` at its condition's height, even if it carries a `height_ft`. Files saved by the current half-built build hold exactly that record: they keep `height_ft` but lost `height_source` on save (Finding 2). How to read those files is the Finding 10 decision. Correction to an earlier wording of this note: the Finding 1 test with a leftover `height_ft` pins a wall explicitly marked `height_source: "condition"`, not one with no marker. That test stands whatever Finding 10 decides; only the "no marker" case is open.
 - **Assessment A, how a wall is cleared.** `clearWallHeight` removes `height_ft`. Alternative: write `null`. Both are distinguishable from 0; removing matches the saved file's "omit when empty" rule.
 
 ## AI suggestions rejected
 
 ## Unresolved
 
-- **Assessment A: wall overrides are lost on copy and on save/reload** (Findings 7 and 2, made worse by the Finding 1 fix). A duplicated 12 ft wall prices at 270 SF instead of 360 SF. A reloaded 12 ft wall re-prices to the condition's height on the next condition change. Known from throwaway scripts. Next step: fix Finding 2, then Finding 7. Estimate: 30-45 min together.
+- **Assessment A: wall overrides are lost on copy** (Finding 7, made worse by the Finding 1 fix). A duplicated 12 ft wall prices at 270 SF instead of 360 SF. Known from a throwaway script. Next step: fix after Finding 10. Estimate: 20-30 min.
+- **Assessment A: a misspelled `height_source` in a file drops the whole wall on load** (side effect of the Finding 2 fix). The wall's area disappears from the totals, with a note. Known from a throwaway script. Next step: decide with Finding 10 whether an unknown value should load as "follows the condition" with its stored area kept. Estimate: 15 min once decided.

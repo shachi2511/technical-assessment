@@ -66,3 +66,73 @@ test("changing the condition's height re-prices following walls and leaves overr
   assert.equal(byId.zero.computed.area_sf, 0, "a 0 ft override stays at 0 SF");
   assert.equal(byId.twelve.computed.area_sf, 360, "a 12 ft override stays at 30 LF x 12 ft");
 });
+
+// ---------------------------------------------------------------------------
+// Save and reload (Finding 2). A saved file is the project: a wall's own
+// height, and whether it has one, must survive the trip to disk.
+// ---------------------------------------------------------------------------
+
+import { Session } from "../src/api.js";
+import { toJson } from "../src/document.js";
+
+// Build a session with three walls, each 30 LF, on a 9 ft condition:
+//   twelve  - its own 12 ft         -> 360 SF
+//   zero    - its own 0 ft          -> 0 SF, still 30 LF
+//   follows - cleared back to the condition after being 12 ft -> 270 SF
+const threeWalls = () => {
+  const s = new Session({
+    sheets: [{ sheet_id: "A101", dims: { w: 1000, h: 1000 }, feet_per_px: 0.1 }],
+    conditions: [{ id: "c-wall", finish_tag: "P-2", height_ft: 9 }],
+    shapes: [],
+  });
+  const add = (height_ft) => s.commit_measurement({
+    sheet_id: "A101", condition_id: "c-wall", measure_role: "surface_area",
+    verts_norm: [[0.1, 0.1], [0.4, 0.1]], ...(height_ft !== undefined ? { height_ft } : {}),
+  }).id;
+  const ids = { twelve: add(12), zero: add(0), follows: add(12) };
+  s.clear_measurement_height({ shape_id: ids.follows });
+  return { s, ids };
+};
+
+// What lands on disk is JSON text, so go through it.
+const reload = (s) => Session.load(JSON.parse(toJson(s.save()))).session;
+
+test("save then load keeps each wall's height source and height", () => {
+  const { s, ids } = threeWalls();
+  const back = reload(s);
+
+  assert.equal(back.shape(ids.twelve).height_source, "override");
+  assert.equal(back.shape(ids.twelve).height_ft, 12);
+  assert.equal(back.shape(ids.zero).height_source, "override");
+  assert.equal(back.shape(ids.zero).height_ft, 0, "a 0 ft wall reloads as 0 ft, not as absent");
+  assert.notEqual(back.shape(ids.follows).height_source, "override");
+  assert.equal(back.shape(ids.follows).height_ft == null, true);
+
+  assert.equal(back.shape(ids.twelve).computed.area_sf, 360);
+  assert.equal(back.shape(ids.zero).computed.area_sf, 0);
+  assert.equal(back.shape(ids.zero).computed.perimeter_lf, 30);
+  assert.equal(back.shape(ids.follows).computed.area_sf, 270);
+});
+
+test("after save and load, a condition height change re-prices only the following wall", () => {
+  const { s, ids } = threeWalls();
+  const back = reload(s);
+  back.set_condition_height({ condition_id: "c-wall", height: 10 });
+
+  assert.equal(back.shape(ids.follows).computed.area_sf, 300, "30 LF x the new 10 ft");
+  assert.equal(back.shape(ids.twelve).computed.area_sf, 360, "its own 12 ft, not the condition's 10 ft");
+  assert.equal(back.shape(ids.zero).computed.area_sf, 0, "its own 0 ft, not the condition's 10 ft");
+});
+
+test("save, load, save, load gives identical numbers and an identical file", () => {
+  const { s } = threeWalls();
+  const once = reload(s);
+  const twice = reload(once);
+
+  assert.deepEqual(twice.report(), s.report());
+  assert.deepEqual(twice.save(), once.save());
+  assert.deepEqual(
+    twice.shapes.map((x) => [x.id, x.height_source, x.height_ft, x.computed]),
+    s.shapes.map((x) => [x.id, x.height_source, x.height_ft, x.computed]),
+  );
+});
