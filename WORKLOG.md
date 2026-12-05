@@ -159,7 +159,7 @@ Ordered as the human set it: first the owed preview feature, then the array's de
    - Base previewed up 9, then cancelled: the base is back at z = 0, but its array still lists its copies at z = 9. They correct only at some later recompute (the document's rebuild of changed objects).
    - Array previewed, then cancelled: the array keeps `Placement` in `props_changed`. Its base is then moved up 9 and the document recomputed. The array stays at z = 0; it should be at 9. The array skips the rebuild (see Finding 8).
    - `cancel` restores placements but does not recompute, and does not clear `props_changed`. Confirmed.
-   - After the Finding 2+3 change, neither symptom reproduces in the throwaway script: cancel now aborts the session's transaction (see Finding 3). Not yet pinned by tests; still open.
+   - **Fixed** by the Finding 3 change (commit 9ecf081); pinned by tests (see Finding 4 below). One case remains, with recomputes frozen (see Unresolved).
 5. **A single group behaves differently from a list holding that group.** Previewing a move of 5 on a group given alone moves nothing: the group's child stays at z = 0. Given as `[group]`, the child moves to 5. Only the list path expands groups into their contents. Confirmed. **Fixed** (see Finding 5 below).
    - Checked and correct, so not findings: a cancelled session leaves the undo stack empty. A 0° rotation commits as the identity placement (unchanged) with one undo step.
 6. **An array changed to zero copies keeps showing its old copies.** An ortho array (a grid of copies) is 2 x 1 x 1; its 3 x 2 x 1 version holds 6 copies. Setting `NumberX` to 0 still shows `Count` 6, 6 placements and 6 copies; it should show 0. `buildShape` in `draftlink.py` writes nothing when the derived list is empty. Confirmed.
@@ -240,7 +240,7 @@ Ordered as the human set it: first the owed preview feature, then the array's de
   - "an array on a previewed base commits the copies shown": `Count` 2, copies at (10,0,2) and (60,0,2).
 - **Regressions checked:** See Finding 3; both were checked in one run.
 - **Shares a cause with:** Finding 1 (the current placement treated as the starting point).
-- **Commit:** (human fills in; shared with Finding 3)
+- **Commit:** 9ecf081
 
 ### Finding 3: Undo after a commit went back to the preview, not to before the session
 - **Behaviour:** After a committed move of 10, undo left the object at x = 10; it should be at 0. An array's copies did the same.
@@ -266,7 +266,32 @@ Ordered as the human set it: first the owed preview feature, then the array's de
   - A session now holds the document's transaction from open to commit or cancel. Any other edit made meanwhile is folded into the commit's undo step, or rolled back by cancel.
   - A session that is never ended leaves the transaction open (see Unresolved).
 - **Shares a cause with:** Finding 2 (fixed in the same change).
-- **Commit:** (human fills in; shared with Finding 2)
+- **Commit:** 9ecf081
+
+### Finding 4: Cancel left objects downstream of the preview wrong
+- **Behaviour:** Before commit 9ecf081:
+  - A base was previewed up 9, then cancelled. The base went back to z = 0, but its array still listed its copies at z = 9 until some later recompute.
+  - An array was previewed, then cancelled. It kept a pending `Placement` change. A real move of its base up 9 was then ignored: the copies stayed at z = 0.
+- **How found:** Reading `cancel` in `preview.py`; confirmed by throwaway script (see the findings list).
+- **How confirmed:** `tests/test_preview.py`, class `TestCancelRestoresTheDocumentExactly`.
+  - All 5 tests pass on the current code with no change to it.
+  - To show they can fail, a throwaway runner put the pre-9ecf081 `cancel` back: write the originals back, no transaction. 2 of the 5 then failed: "restores its array exactly without a recompute" and "leaves no pending changes".
+  - The other 3 pass under both versions. They pin behaviour the old code already had.
+- **Root cause:** The old cancel rebuilt the pre-session state by writing placements back. That fixed only the objects it wrote to. The arrays built on them kept the preview's copies until a recompute. Each write was also recorded as a pending change, and the array's rebuild check reads a pending `Placement` alone as "no rebuild needed" (see Finding 8).
+- **Fix:** No code change in this step. Fixed by the Finding 3 change (commit 9ecf081): cancel aborts the session's transaction. That restores every property from the snapshot taken at open, downstream objects included. It does not notify the objects' Python handlers, so nothing is recorded as pending. The planned explicit clear of `props_changed` was **not** added, as the human asked: no test needs it.
+- **What would make the clear necessary:**
+  - A pending change made after the session's last recompute. Today that happens when recomputes are frozen during a session (see Unresolved); the throwaway script showed it.
+  - Also if the stand-in's undo and abort were changed to notify the objects' handlers when they restore a property, as a fix for Finding 8 might do. Not checked against real FreeCAD.
+- **Alternatives considered:** Add the clear anyway as a safeguard. Rejected by the human: code with no failing test to justify it.
+- **Tests added:** `TestCancelRestoresTheDocumentExactly`:
+  - "cancel after previewing a base restores its array exactly without a recompute": placement, `Count`, `PlacementList` and every shape point, compared with no tolerance. It also checks that the preview had reached the array.
+  - "after cancelling a previewed base, a real base move still rebuilds the array": copies at z = 9.
+  - "cancel after previewing the array leaves no pending changes": nothing pending on the array or its base, and a later base move still rebuilds the array.
+  - "cancel with no transform set changes nothing": placements, the array and the undo stack.
+  - "cancel twice changes nothing the first cancel did not".
+- **Regressions checked:** Full suite: 98 of 98 pass. No code changed in this step.
+- **Shares a cause with:** Finding 3 (fixed by it); Finding 8 (the pending-change check that the old cancel tripped).
+- **Commit:** (human fills in; tests only)
 
 ## Decisions
 
@@ -293,9 +318,11 @@ Ordered as the human set it: first the owed preview feature, then the array's de
 
 - **Order of fixes after Finding 1.** Proposed: Finding 2, then Finding 7, then back to the damage order. Human changed it to Finding 2, then 6, then 10, then 7, so that older files are read correctly before copy is fixed, and the load step stops re-pricing zeros first.
 - **Saved projects with a doubled imported scale (Finding 4).** Recommended option (b): flag on load any sheet marked "imported" whose scale is exactly twice a standard 1:R. Human chose (a), leave and document, because the detection gives false positives: a correct 1:100 is exactly twice 1:50. My recommendation had claimed such sheets "can be recognised"; that was wrong.
+- **Assessment B, clearing pending changes on cancel (Finding 4).** The preview design I proposed had cancel always clear `props_changed` on the previewed objects and their dependents, as a safeguard. Human ruled: add it only if a test fails without it. No test failed, so it was not added. A frozen-recompute case that would need it is under Unresolved.
 
 ## Unresolved
 
+- **Assessment B: with recomputes frozen, a cancelled preview of an array still leaves a pending change.** With `RecomputesFrozen` on during a session, an array was previewed by 100 and cancelled. It kept `['Placement']`. The base was then moved up 9: the copies stayed at z = 0, and should be at 9. Found by throwaway script; no permanent test. Next step: the human decides between (a) clearing pending changes on cancel for the previewed objects and their dependents (`dependents_of`), and (b) fixing the array's rebuild check (Finding 8), which removes the cause for every path. Estimate: 20 min for (a) with a test. (b) is part of Finding 8.
 - **Assessment B: a preview session that is never committed or cancelled keeps the document's transaction open.** Every later session on that document is then refused. A plain `openTransaction` elsewhere would silently replace it. Known from the Finding 3 design; not tested. Next step: decide with the human whether the interactive tool guarantees an end (for example `try/finally`), or whether the session should offer a context manager. Estimate: 20 min.
 - **Assessment B: objects created during an open session are removed by cancel.** Abort restores the document as it was at open. The preview itself creates nothing, so this matters only if other code adds objects mid-session. Known by reading `Document._restore`; not tested. Next step: confirm with the human that a session is modal. Estimate: 5 min.
 

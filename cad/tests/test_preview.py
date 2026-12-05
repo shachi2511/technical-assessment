@@ -309,6 +309,67 @@ class TestACommittedSessionIsOneUndoStep(_SceneWithArray):
         begin_preview(self.a)  # must not raise
 
 
+class TestCancelRestoresTheDocumentExactly(_SceneWithArray):
+    """Spec: cancel restores the document exactly - placements and derived
+    state both, including objects downstream of the ones being previewed.
+    After a cancel there must be nothing left behind for a later recompute to
+    trip over, and nothing on the undo stack."""
+
+    def _array_as_shown(self):
+        return (_exact(self.arr.Placement), _derived(self.arr),
+                [tuple(p) for p in self.arr.Shape.Points])
+
+    def _document(self):
+        return ({o.Name: _exact(o.Placement) for o in self.doc.Objects},
+                self._array_as_shown(), list(self.doc.UndoNames))
+
+    @staticmethod
+    def _pending(obj):
+        return list(getattr(obj.Proxy, "props_changed", []))
+
+    def _base_moves_for_real_and_the_array_follows(self):
+        self.base.Placement = App.Placement(App.Vector(0, 0, 9), App.Rotation())
+        self.doc.recompute()
+        self.assertEqual([pl[0] for pl in _derived(self.arr)[1]],
+                         [(0.0, 0.0, 9.0), (50.0, 0.0, 9.0)])
+        self.assertEqual(len(self.arr.Shape.Children), 2)
+
+    def test_cancel_after_previewing_a_base_restores_its_array_exactly_without_a_recompute(self):
+        before = self._array_as_shown()
+        s = begin_preview(self.base)
+        s.rotate(30, App.Vector(7, 7, 0), App.Vector(0, 0, 1))
+        self.assertNotEqual(self._array_as_shown(), before)  # the preview reached the array
+        s.cancel()
+        self.assertEqual(self._array_as_shown(), before)
+
+    def test_after_cancelling_a_previewed_base_a_real_base_move_still_rebuilds_the_array(self):
+        s = begin_preview(self.base)
+        s.move(App.Vector(10, 0, 0))
+        s.cancel()
+        self._base_moves_for_real_and_the_array_follows()
+
+    def test_cancel_after_previewing_the_array_leaves_no_pending_changes(self):
+        s = begin_preview(self.arr)
+        s.move(App.Vector(100, 0, 0))
+        s.cancel()
+        self.assertEqual(self._pending(self.arr), [])
+        self.assertEqual(self._pending(self.base), [])
+        self._base_moves_for_real_and_the_array_follows()
+
+    def test_cancel_with_no_transform_set_changes_nothing(self):
+        before = self._document()
+        begin_preview([self.a, self.base, self.arr]).cancel()
+        self.assertEqual(self._document(), before)
+
+    def test_cancel_twice_changes_nothing_the_first_cancel_did_not(self):
+        before = self._document()
+        s = begin_preview([self.a, self.base, self.arr])
+        s.move(App.Vector(10, 0, 0))
+        s.cancel()
+        s.cancel()
+        self.assertEqual(self._document(), before)
+
+
 class TestOneObjectIsASetOfOne(unittest.TestCase):
     """Spec: one object behaves exactly like a set of one, including for a
     group. A group stands for its contents, as it does for Draft move."""
