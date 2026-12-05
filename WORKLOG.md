@@ -159,23 +159,47 @@ Ordered as the human set it: first the owed preview feature, then the array's de
    - Base previewed up 9, then cancelled: the base is back at z = 0, but its array still lists its copies at z = 9. They correct only at some later recompute (the document's rebuild of changed objects).
    - Array previewed, then cancelled: the array keeps `Placement` in `props_changed`. Its base is then moved up 9 and the document recomputed. The array stays at z = 0; it should be at 9. The array skips the rebuild (see Finding 8).
    - `cancel` restores placements but does not recompute, and does not clear `props_changed`. Confirmed.
-5. **A single group behaves differently from a list holding that group.** Previewing a move of 5 on a group given alone moves nothing: the group's child stays at z = 0. Given as `[group]`, the child moves to 5. Only the list path expands groups into their contents. Confirmed.
+5. **A single group behaves differently from a list holding that group.** Previewing a move of 5 on a group given alone moves nothing: the group's child stays at z = 0. Given as `[group]`, the child moves to 5. Only the list path expands groups into their contents. Confirmed. **Fixed** (see Finding 5 below).
    - Checked and correct, so not findings: a cancelled session leaves the undo stack empty. A 0° rotation commits as the identity placement (unchanged) with one undo step.
 6. **An array changed to zero copies keeps showing its old copies.** An ortho array (a grid of copies) is 2 x 1 x 1; its 3 x 2 x 1 version holds 6 copies. Setting `NumberX` to 0 still shows `Count` 6, 6 placements and 6 copies; it should show 0. `buildShape` in `draftlink.py` writes nothing when the derived list is empty. Confirmed.
-   - Decision needed: a polar array (copies around a centre) with `NumberPolar` 0 gives `Count` 1, the base alone. Is that the right answer, or should it be 0? Upstream FreeCAD (the original open-source code this is taken from) returns 1.
+   - A polar array (copies around a centre) with `NumberPolar` 0 gives `Count` 1, the base alone. Decided: it should give 0 (see Decisions). Upstream FreeCAD (the original open-source code this is taken from) returns 1.
 7. **An array moved in the same recompute as its base ignores the base's move.** The base moves up 9 and the array moves right 100, then the document recomputes. `PlacementList` stays at z = 0 and the copies show at (100,0,0) and (150,0,0). They should be at (100,0,9) and (150,0,9). Moving the base alone works (z = 9). `Array.execute` skips the rebuild whenever only its own `Placement` changed. It does not notice that its base changed too. Confirmed.
 8. **After an abort or an undo, an array ignores its base's next move.** The array is moved inside a transaction, which is then aborted (or committed and undone). The array keeps `props_changed = ['Placement']`. The base is then moved up 9 and the document recomputed: the array stays at z = 0; it should be at 9. Undo restores properties but not the state the object's Python handler keeps. That handler is called the proxy; it is not copied into the snapshot. Wires keep the same leftover, but nothing upstream triggers their rebuild, so no wrong number was seen for them. Confirmed.
-9. **Reopening a file does not clear `props_changed` for an array.** `Array.onDocumentRestored` returns early without calling the base class, which is what clears the list. `base.py` says every path must call it. The likely effect is the same as Finding 8 after a reopen. Suspected from reading; not run.
+9. **Reopening a file does not clear `props_changed` for an array.** `Array.onDocumentRestored` returns early without calling the base class, which is what clears the list. `base.py` says every path must call it. The likely effect is the same as Finding 8 after a reopen. Upstream FreeCAD calls the base class first, before the early return. Suspected from reading; not run.
 10. **A circular array is wrong when its base is away from the origin or turned.** A circular array places copies in rings around a centre. Test: centre at the origin, one ring at radius 50, 4 copies.
     - Base at (100,0,0): the copies sit at 50 and at 132.3 from the axis; all should sit at 50.
     - Base at the origin, turned 90° about X: the copies sit at 25 and 50 from the axis, at heights -43.3, 0 and 43.3; all should sit at 50, height 0.
     - With the base at the origin and not turned, the result is correct. That is the only case the tests use.
     - `circ_placements` turns each copy in its own frame. It converts the centre to that frame using only the ring offset: it leaves out the base's position, and the axis is not converted. Confirmed.
-    - Decision needed: the "should" above assumes a rule. The base is shifted by the ring radius, then turned about the world centre and axis. For an unturned base at the origin this matches today's output.
-11. **A polar array of one copy over less than 360° crashes.** `NumberPolar` 1 with an angle of 180 raises "float division by zero" when the array is created. It also raises when an existing array is changed from 3 to 1. It should give `Count` 1, the base alone. The step angle is `angle / (number - 1)`. Confirmed.
+    - Rule for the "should" numbers, now justified (see Decisions): the base is shifted by the ring radius, then turned about the world centre and axis. That is what upstream FreeCAD does.
+11. **A polar array of one copy over less than 360° crashes.** `NumberPolar` 1 with an angle of 180 raises "float division by zero" when the array is created. It also raises when an existing array is changed from 3 to 1. It should give `Count` 1, the base alone. The step angle is `angle / (number - 1)`. Upstream FreeCAD returns early when the number is 1 or less. Confirmed.
 12. **Moving an array together with its base moves the array twice.** `move([array, base], 10 in X)` first shows the copies moved by 10. Finding 7 hides the double move: the rebuild is skipped. At the next full rebuild (any parameter change), the copies jump to a move of 20: (20,0,0) and (70,0,0). They should be at (10,0,0) and (60,0,0). Confirmed.
-    - Decision needed: when both are selected, should the base be dropped from the selection, or should the array's own move be dropped?
+    - Decided: drop the base when its array is also selected (see Decisions).
 13. **Selection filtering does not do what its description says; two helpers are unused.** `filter_objects` in `utils.py` only removes duplicates. It ignores its `copy` argument and does not drop array copies or bases as its description says. `is_modification_allowed` and `dependents_of` are defined but nothing calls them. Needs confirming: what should be filtered is tied to Finding 12's decision.
+
+### Finding 5: A group given alone did not preview its contents; a group in a list moved the group itself
+- **Behaviour:** The test scene has a group holding a rectangle at (7,0,0) and a nested group with another rectangle. The preview is a move of (3,4,0) with a 30° turn.
+  - Given the group alone, the session held only the group. It moved the group's own placement to (3,4,0), and its contents stayed where they were.
+  - Given `[group]`, the contents moved (the rectangle to (9.06,7.5,0)). The group and the nested group were moved as well.
+  - Draft `move` moves only the contents.
+- **How found:** Reading `PreviewSession.__init__` in `preview.py`; confirmed by throwaway script (see the findings list).
+- **How confirmed:** `tests/test_preview.py`, class `TestOneObjectIsASetOfOne`.
+  - Before the fix, 3 of its 4 tests failed. Group alone: the session held `['Group']`. `[group]`: it held `['Group', 'Inner', 'Wire002', 'Wire003']`. The group alone showed `Group` at (3,4,0) and `Wire002` still at (7,0,0); Draft move gives `Group` (0,0,0) and `Wire002` (10,4,0).
+  - After the fix, all 4 pass.
+- **Root cause:** The session assumed a single object needs no expansion. That holds for a plain object but not for a group, which stands for its contents. It also assumed every object in the selection should be transformed. Draft `move` treats a group as a container and leaves its own placement alone.
+- **Fix:** `preview.py` only.
+  - A non-list is wrapped into a list first, so one object and a list of one take the same path: group expansion, then duplicate removal.
+  - The session keeps groups in its object list (they are part of the selection, and commit selects them). It transforms and restores only the non-group objects (`_targets`).
+- **Alternatives considered:** (a) Expand only the single-object path and keep moving groups' own placements. Rejected: a previewed group would then commit differently from Draft `move`. (b) Drop groups from the object list altogether. Rejected: commit's selection would lose the group the user picked.
+- **Tests added:** `TestOneObjectIsASetOfOne`:
+  - "one object and a list of one show the same thing": already passed; it guards the plain-object case.
+  - "a group and a list holding it show the same thing": same session contents and same placements for every object.
+  - "a group given alone shows the transformation on all its contents": nested contents included, each at transform × original.
+  - "a previewed group shows what Draft move does": for both forms, every placement in the document matches `move()`.
+  - The scene starts objects off the origin and turned, so a wrong-frame transform would show.
+- **Regressions checked:** Full suite: 79 of 79 pass, including the existing selection test (`[a, b]` after commit). **Behaviour change:** previewing `[group]` no longer moves the group's own placement. Nothing in the tests relied on it, and Draft `move` never did it.
+- **Shares a cause with:** none.
+- **Commit:** (human fills in)
 
 ## Decisions
 
@@ -188,6 +212,14 @@ Ordered as the human set it: first the owed preview feature, then the array's de
 - **Assessment A, units in the agent's measurement list (Finding 8).** `computed` and `height_ft` stay in feet, so the numbers an agent computes with keep one unit. `describe` follows the project's units, like the CSV. Alternative: convert every field, which changes what existing agent callers receive.
 - **Assessment A, recalibration always re-prices from geometry (Finding 3; preferred by the human).** The shortcut that rescaled cached numbers is gone. Speed cost, measured on this development machine by throwaway script: 1,000 shapes x 20 corners, 1.3 ms per recalibration; 5,000 x 50, 9.1 ms; 20,000 x 50, 35.8 ms. That is below what a person notices, on sheets far denser than the demo project. Alternative: a per-role shortcut, rejected because it duplicates the pricer. Not checked: slower machines or the browser.
 - **Assessment A, saved projects with a doubled imported scale (Finding 4; option (a) chosen by the human).** Leave them as saved and document it; the estimator re-sets the scale (see Unresolved). Option (b), flag them on load, rejected: detection is ambiguous. A correctly imported 1:100 is exactly twice 1:50, so "twice a standard ratio" flags good sheets as well as bad ones. Option (c), correct them on load, rejected: loading must never move a stored quantity.
+- **Assessment B, an array and its base selected together (Finding 12; decided by the human).** Drop the base; the array's own move stays. Why: moving the array's own placement moves the whole pattern as one piece. Rotating the base alone turns each copy in place while the pattern stays on the world axes. The rule is narrow: a base is dropped only when its array is also in the selection. Previewing or moving a base alone stays allowed. Alternative: drop the array's own move. Rejected: a rotation would then turn each copy in place, not the pattern.
+- **Assessment B, a polar array with 0 copies (Finding 6; decided by the human; assumption to confirm).** `NumberPolar` 0 derives no elements: `Count` 0, empty `PlacementList`, empty shape. This follows the spec: "an array that derives no elements has derived an answer". Alternative: 0 means "just the base", as upstream FreeCAD returns. To confirm with whoever owns the product.
+- **Assessment B, where a circular array's centre and axis live (Finding 10; requested by the human, decided on evidence).** Rule: each copy is the base shifted by the ring radius, then turned about `Center` and `Axis` read in world coordinates. Evidence:
+  - Upstream FreeCAD's `circ_placements` turns each copy with `rotate(center, axis, angle, comp=True)`, which reads the centre in world coordinates. That is the same call style as its `polar_placements`. Fetched from FreeCAD `main` on 2026-12-05.
+  - Both array types share one `Center` property: "The 'Axis' passes through this point". Here `polar_placements` reads it in world coordinates (its own comment says so).
+  - `AxisReference` supplies the centre and axis from another object's placement, in world coordinates.
+  - The local code instead turns each copy in its own frame, after a hand-made frame conversion. A throwaway script showed it matches no single rule: world, centre-as-offset-from-base, or the whole pattern carried by the base placement. It matches the world rule only when the base is not turned about X or Y and sits at the origin.
+  - Alternative: treat `Center` as an offset from the base. Rejected: no comment or upstream code supports it, and `polar_placements` does not read it that way.
 - **Assessment A, how a wall is cleared.** `clearWallHeight` removes `height_ft`. Alternative: write `null`. Both are distinguishable from 0; removing matches the saved file's "omit when empty" rule.
 
 ## AI suggestions rejected

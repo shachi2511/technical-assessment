@@ -29,13 +29,19 @@ class PreviewSession:
     """A transformation shown over a set of objects before it is committed."""
 
     def __init__(self, objects, label="Preview"):
-        if isinstance(objects, list):
-            self.objects = utils.filter_objects(utils.get_group_contents(objects))
-        else:
-            self.objects = [objects]
+        # One object is a set of one: both go through the same expansion, so
+        # a group given alone stands for its contents exactly as `[group]` does.
+        if not isinstance(objects, list):
+            objects = [objects]
+        self.objects = utils.filter_objects(utils.get_group_contents(objects))
 
         if not self.objects:
             raise ValueError("A preview needs at least one object.")
+
+        # A group stays in the set (it is part of the selection) but, as with
+        # Draft move, it is not transformed itself: its contents are.
+        self._targets = [obj for obj in self.objects
+                         if not obj.isDerivedFrom("App::DocumentObjectGroup")]
 
         self.label = label
         self.document = self.objects[0].Document
@@ -61,7 +67,7 @@ class PreviewSession:
         """Show `placement`, applied in global coordinates, over the set."""
         self._check_active()
         self.transform = App.Placement(placement)
-        for obj in self.objects:
+        for obj in self._targets:
             obj.Placement = self.transform * obj.Placement
         self.document.recompute()
         return self
@@ -81,7 +87,7 @@ class PreviewSession:
         """Write the previewed transformation into the document."""
         self._check_active()
         self.document.openTransaction(self.label)
-        for obj in self.objects:
+        for obj in self._targets:
             # the preview is already showing the transformation; writing it
             # through the same composition makes it permanent
             obj.Placement = self.transform * obj.Placement
@@ -95,7 +101,7 @@ class PreviewSession:
         """Put every object back the way it was when the session opened."""
         if not self._active:
             return self.objects
-        for obj in self.objects:
+        for obj in self._targets:
             obj.Placement = self.original_placement(obj)
         self._active = False
         return self.objects
