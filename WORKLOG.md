@@ -175,8 +175,10 @@ Ordered as the human set it: first the owed preview feature, then the array's de
     - Rule for the "should" numbers, now justified (see Decisions): the base is shifted by the ring radius, then turned about the world centre and axis. That is what upstream FreeCAD does.
 11. **A polar array of one copy over less than 360° crashes.** `NumberPolar` 1 with an angle of 180 raises "float division by zero" when the array is created. It also raises when an existing array is changed from 3 to 1. It should give `Count` 1, the base alone. The step angle is `angle / (number - 1)`. Upstream FreeCAD returns early when the number is 1 or less. Confirmed.
 12. **Moving an array together with its base moves the array twice.** `move([array, base], 10 in X)` first shows the copies moved by 10. Finding 7 hides the double move: the rebuild is skipped. At the next full rebuild (any parameter change), the copies jump to a move of 20: (20,0,0) and (70,0,0). They should be at (10,0,0) and (60,0,0). Confirmed. Since the Findings 7+8 fix, the double move shows at once: (20,0,0) and (70,0,0) right after the move.
-    - Decided: drop the base when its array is also selected (see Decisions).
+    - Decided: drop the base when its array is also selected (see Decisions). **Fixed** (see Finding 12 below).
 13. **Selection filtering does not do what its description says; two helpers are unused.** `filter_objects` in `utils.py` only removes duplicates. It ignores its `copy` argument and does not drop array copies or bases as its description says. `is_modification_allowed` and `dependents_of` are defined but nothing calls them. Needs confirming: what should be filtered is tied to Finding 12's decision.
+    - Since Finding 12: `filter_objects` drops an array's base and uses its `copy` argument. Both helpers are still unused; see Finding 12, Regressions checked.
+14. **Scaling an array never scales the spacing between its copies.** The array (2 copies, 50 apart, its own placement at x = 100) is scaled x2 about the origin, together with its base. The copies end at x = 200 and 250, each 8 wide. A true x2 would put them at 200 and 300. `scale` scales the array's position and the base's geometry, but not the array's intervals. Confirmed by throwaway script (2026-12-05); not fixed. It predates the preview feature.
 
 ### Finding 5: A group given alone did not preview its contents; a group in a list moved the group itself
 - **Behaviour:** The test scene has a group holding a rectangle at (7,0,0) and a nested group with another rectangle. The preview is a move of (3,4,0) with a 30° turn.
@@ -291,7 +293,7 @@ Ordered as the human set it: first the owed preview feature, then the array's de
   - "cancel twice changes nothing the first cancel did not".
 - **Regressions checked:** Full suite: 98 of 98 pass. No code changed in this step.
 - **Shares a cause with:** Finding 3 (fixed by it); Finding 8 (the pending-change check that the old cancel tripped).
-- **Commit:** (human fills in; tests only)
+- **Commit:** 2aa6270
 
 ### Finding 7: An array moved in the same recompute as its base ignored the base's move
 - **Behaviour:** The array (2 copies, 50 apart) was moved right 100 and its base moved up 9, then the document recomputed.
@@ -320,7 +322,7 @@ Ordered as the human set it: first the owed preview feature, then the array's de
   - **Cost:** the shortcut now derives the placements and compares one copy's points. That is cheaper than a rebuild, but more than before. Not timed.
   - **Small change:** a polar array whose parameters cannot be derived (Finding 11) now raises on a placement-only move as well. Before, the shortcut skipped it. Such an array cannot be created today, so no test covers it.
 - **Shares a cause with:** Finding 8 (same shortcut).
-- **Commit:** (human fills in; shared with Finding 8)
+- **Commit:** f49b41b
 
 ### Finding 8: After an abort or an undo, an array ignored its base's next move
 - **Behaviour:** The array was moved inside a transaction, which was then aborted, or committed and undone. The base was then moved up 9 and the document recomputed. The array stayed at z = 0; it should be at 9. A preview cancelled while recomputes were frozen gave the same result (moved by 100, cancelled, base up 9: z = 0, should be 9).
@@ -334,7 +336,44 @@ Ordered as the human set it: first the owed preview feature, then the array's de
 - **Tests added:** `TestDerivedStateFollowsTheBase`: "after an aborted array move, a base move still rebuilds the array"; "after an undone array move, ..."; "after a preview cancelled with recomputes frozen, a base move still rebuilds". Each checks `PlacementList` at z = 9 and the copies shown at (0,0,9) and (50,0,9).
 - **Regressions checked:** See Finding 7. Not checked: Finding 9 (reopen) probably no longer gives a wrong number, because a leftover is now harmless, but no test covers it. Finding 9 stays open for the missing call to the base class.
 - **Shares a cause with:** Finding 7 (same fix). It also closes the Finding 4 gap with recomputes frozen.
-- **Commit:** (human fills in; shared with Finding 7)
+- **Commit:** f49b41b
+
+### Finding 12: Moving or rotating an array together with its base applied the change twice
+- **Behaviour:** An array has 2 copies, 50 apart, built on a 4 x 4 rectangle at the origin.
+  - `move([array, base], 10 in X)` put the copies at (20,0,0) and (70,0,0); they should be at (10,0,0) and (60,0,0). The same happened in either order and for a group holding both.
+  - Rotating both 90° turned each copy 180°.
+  - A chain (array2 built on array1 built on the rectangle) with all three selected moved array2's copies by 30; it should be 10.
+  - Previewing `[array, base]` showed and committed the same doubled result.
+- **How found:** Throwaway script (see the findings list). Since Findings 7+8 it shows at once, not only after a later rebuild.
+- **How confirmed:** Before the fix, 7 new tests failed:
+  - In `tests/test_modification.py`, `TestAnArrayAndItsBaseSelectedTogether`: both orders, the group, and the rotate (180° instead of 90°).
+  - In `TestAChainOfArraysSelectedTogether`: the whole chain (moved by 30) and array2 plus the base without array1 (moved by 20).
+  - In `tests/test_preview.py`, `TestPreviewOfAnArrayAndItsBase`: the copies' derived placements at (10,0,0) and (60,0,0), not (0,0,0) and (50,0,0).
+  - After the fix all pass.
+- **Root cause:** The modifiers treated every selected object as independent. An array's copies are derived from its base, so changing both reaches each copy twice. Through a chain it reaches them once per level.
+- **Fix:**
+  - `utils.py`, `filter_objects`, the helper move, rotate, scale and the preview all call. An object is dropped when any selected array is built on it, directly or through other arrays. The rule is skipped when `copy` is set. A new `keep_array_bases` argument turns it off.
+  - `scale.py` passes `keep_array_bases=True`, so scale behaves exactly as before. A throwaway script showed scale does not apply anything twice; see Alternatives.
+  - `move.py`, `rotate.py` and `preview.py` needed no change: they already call the helper.
+- **Alternatives considered:**
+  - (a) Drop the array's own move instead of the base. Rejected by the human: rotating the base turns each copy in place, while the pattern stays on the world axes (see Decisions).
+  - (b) Apply the rule to scale too. Rejected on evidence. Scale moves an array's position but resizes its base's geometry, so each contributes a different part. Before this change, both selected and scaled x2 gave copies at x = 200 and 250, 8 wide. The array alone gave 200 and 250, 4 wide; the base alone gave 100 and 150, 8 wide. Dropping the base would lose the resize. The spacing that scale misses is Finding 14.
+  - (c) Use `is_modification_allowed`. Rejected: it refuses every base, even one selected without its array, which the decision keeps movable.
+- **Tests added:**
+  - `TestAnArrayAndItsBaseSelectedTogether`:
+    - "moving array and base moves the copies once": (10,0,0) and (60,0,0), base unchanged. The same in the other order and for a group holding both.
+    - "a base selected alone still moves and its copies follow".
+    - "rotating array and base turns the pattern rigidly". Rigidly means every copy's world placement, position and orientation, equals the 90° turn applied to where it was. So the copies go from (0,0,0) and (50,0,0), unturned, to (0,0,0) and (0,50,0), each turned 90°.
+    - "copying array and base is unchanged": two new objects, the new copies at (10,0,0) and (60,0,0).
+  - `TestAChainOfArraysSelectedTogether`: "selecting the whole chain moves only the last array". All 16 of array2's shown points move by exactly 10; array1 and the base do not move. "A base further down the chain is dropped even without the middle array".
+  - `TestScaleWithAnArrayAndItsBase` pins scale's unchanged result: (200, width 8) and (250, width 8).
+  - `TestPreviewOfAnArrayAndItsBase`: the preview shows and commits exactly what `move()` gives: placements, derived state and every shape point. Undo restores both.
+- **Regressions checked:** Full suite: 115 of 115 pass.
+  - The guards for a base alone, `copy=True` and scale passed before and after.
+  - **Behaviour change:** with an array and its base both selected, move, rotate and the preview no longer touch the base, and commit selects only the array.
+  - **Helpers:** `is_modification_allowed` and `dependents_of` are still unused. The first contradicts the decision: it would refuse a base selected alone. The second was meant for clearing on cancel, which was not needed (Finding 4). Both could be removed. Not done in this change, as the human asked.
+- **Shares a cause with:** Finding 13 (the helper that did not filter).
+- **Commit:** (human fills in)
 
 ## Decisions
 
@@ -356,6 +395,9 @@ Ordered as the human set it: first the owed preview feature, then the array's de
   - The local code instead turns each copy in its own frame, after a hand-made frame conversion. A throwaway script showed it matches no single rule: world, centre-as-offset-from-base, or the whole pattern carried by the base placement. It matches the world rule only when the base is not turned about X or Y and sits at the origin.
   - Alternative: treat `Center` as an offset from the base. Rejected: no comment or upstream code supports it, and `polar_placements` does not read it that way.
 - **Assessment B, a pending change left after a frozen-recompute cancel (decided by the human).** Option (b): fix the cause in the array's rebuild check (Findings 7 and 8), so no path can leave a pending `Placement` that blocks a needed rebuild. Done in Finding 8, and pinned by its frozen-recompute test, so the item has left Unresolved. Option (a) rejected: clearing pending changes on cancel fixes only the preview path, and abort, undo and reopen would keep the same hole.
+- **Assessment B, chains of arrays (Finding 12; rule set by me, matches the human's expectation).** An object is dropped when any selected array is built on it, directly or through other arrays. With array2 on array1 on base, all three selected, only array2 is changed. Selected array2 plus base (array1 not selected) also drops the base: moving it would reach array2's copies through array1. Alternative: only direct bases. Rejected: array2 plus base would still be moved twice.
+- **Assessment B, `copy=True` keeps both (Finding 12; my choice, to confirm).** When copying, the rule is not applied. The new array is still built on the original base, so nothing is applied twice, and the result is as before: a moved array copy and a moved base copy. Alternative: drop the base when copying too. Not chosen: it changes what a copy produces, and no double-apply calls for it.
+- **Assessment B, scale keeps an array's base (Finding 12; on evidence, to confirm).** See Finding 12, Alternatives (b). Alternative: one rule for every modifier. Rejected: it makes scale's result worse (the resize is lost).
 - **Assessment A, how a wall is cleared.** `clearWallHeight` removes `height_ft`. Alternative: write `null`. Both are distinguishable from 0; removing matches the saved file's "omit when empty" rule.
 
 ## AI suggestions rejected

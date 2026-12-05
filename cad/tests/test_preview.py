@@ -370,6 +370,47 @@ class TestCancelRestoresTheDocumentExactly(_SceneWithArray):
         self.assertEqual(self._document(), before)
 
 
+class TestPreviewOfAnArrayAndItsBase(unittest.TestCase):
+    """Decision (Finding 12): the preview uses the same selection rule as
+    Draft move - an array's Base is dropped when the array is also selected -
+    so previewing and committing a move gives exactly what move() gives."""
+
+    VECTOR = App.Vector(10, 0, 0)
+
+    @staticmethod
+    def _scene():
+        doc = App.newDocument("preview_array_and_base")
+        App.ActiveDocument = doc
+        base = make_rectangle(4, 4, doc=doc)
+        arr = make_ortho_array(base, v_x=App.Vector(50, 0, 0), n_x=2, n_y=1, n_z=1, doc=doc)
+        doc.recompute()
+        return doc, arr, base
+
+    @staticmethod
+    def _state(doc, arr):
+        return ({o.Name: _exact(o.Placement) for o in doc.Objects}, _derived(arr),
+                [tuple(p) for p in arr.Shape.Points])
+
+    def _what_move_gives(self):
+        doc, arr, base = self._scene()
+        move([arr, base], self.VECTOR)
+        doc.recompute()
+        return self._state(doc, arr)
+
+    def test_shown_and_committed_equal_what_move_gives_and_undo_restores_both(self):
+        want = self._what_move_gives()
+        doc, arr, base = self._scene()
+        before = self._state(doc, arr)
+        s = begin_preview([arr, base])
+        s.move(self.VECTOR)
+        self.assertEqual(self._state(doc, arr), want)
+        s.commit()
+        self.assertEqual(self._state(doc, arr), want)
+        self.assertEqual([pl[0] for pl in want[1][1]], [(0.0, 0.0, 0.0), (50.0, 0.0, 0.0)])
+        self.assertTrue(doc.undo())
+        self.assertEqual(self._state(doc, arr), before)
+
+
 class TestOneObjectIsASetOfOne(unittest.TestCase):
     """Spec: one object behaves exactly like a set of one, including for a
     group. A group stands for its contents, as it does for Draft move."""

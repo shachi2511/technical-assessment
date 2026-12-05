@@ -36,7 +36,10 @@ def scale(objects, scale_factor=App.Vector(1, 1, 1), center=App.Vector(0, 0, 0),
     if not objects:
         return None
 
-    objs = utils.filter_objects(utils.get_group_contents(objects), copy)
+    # Scale moves an array's placement but resizes its Base's geometry; the
+    # two do not overlap, so an array's Base is kept even with the array.
+    objs = utils.filter_objects(utils.get_group_contents(objects), copy,
+                                keep_array_bases=True)
     newobjs = []
 
     for obj in objs:

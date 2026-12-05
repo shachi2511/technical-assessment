@@ -65,18 +65,40 @@ def get_group_contents(objects):
     return out
 
 
-def filter_objects(objects, copy=False):
+def filter_objects(objects, copy=False, keep_array_bases=False):
     """Drop what a modifier must not act on directly.
 
-    An array's elements are derived from its Base, so moving an element is
-    meaningless; the array as a whole is what moves.
+    Duplicates are dropped, so nothing is modified twice.
+
+    An array's copies are derived from its Base. A modifier given both an
+    array and the object it is built on would reach every copy twice: once
+    through the array's own placement and once through the Base. So an object
+    is dropped when any selected array is built on it, directly or through
+    other arrays (array2 on array1 on base: selecting all three keeps array2).
+    An object selected without an array built on it is kept.
+
+    Not applied when `copy` is set: the new array is still built on the
+    original Base, so nothing is applied twice. `keep_array_bases` turns the
+    rule off for a modifier whose effect on an array and on its Base do not
+    overlap (scale moves an array but resizes a Base).
     """
     out = []
     for obj in objects:
         if obj in out:
             continue
         out.append(obj)
-    return out
+    if copy or keep_array_bases:
+        return out
+
+    built_on = set()
+    for obj in out:
+        node = obj
+        while get_type(node) in ARRAY_TYPES:
+            node = getattr(node, "Base", None)
+            if node is None or node.Name in built_on:
+                break
+            built_on.add(node.Name)
+    return [obj for obj in out if obj.Name not in built_on]
 
 
 def is_modification_allowed(obj):
